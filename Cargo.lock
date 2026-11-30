@@ -588,6 +588,7 @@ dependencies = [
  "anyhow",
  "clap",
  "cyclonedds-build",
+ "tempfile",
 ]
 
 [[package]]
@@ -615,6 +616,7 @@ name = "cyclonedds-test-suite"
 version = "3.0.2"
 dependencies = [
  "cyclonedds",
+ "cyclonedds-build",
  "cyclonedds-derive",
  "cyclonedds-rust-sys",
  "futures-util",

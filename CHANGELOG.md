@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cyclonedds-build` parses nested `module` blocks and emits nested Rust modules.
+- Multi-file `#include` / file-form `import` expansion, with include search paths
+  (`CompileOptions::include_dirs`; CLI `--include-dir`) and cycle detection.
+- Opt-in `#[dds_typename("<scope>::<Name>")]` emission so `DdsType::type_name()` can match the
+  name the C `idlc`/C++ registers (`CompileOptions::emit_dds_typename`; CLI `--dds-typename`).
+  It is off by default to preserve existing generated type names.
+- `@optional` members generate `Option<T>`; scoped type references resolve to correct Rust paths.
+- `cyclonedds-build` emits `impl cyclonedds::DdsFieldMetadata` for every generated type. The
+  trait exposes the type's `DynamicTypeSchema`, converts typed samples to and from `DynamicValue`,
+  and provides field get/set by name, so tools can build generic topic inspectors and send forms
+  without runtime reflection. It is available with the `native` feature.
+
+### Changed
+
+- `cyclonedds-build`'s `CompileOptions` gained public fields `include_dirs` and
+  `emit_dds_typename`; exhaustive struct literals must add them (or use `..Default::default()`).
+- `cyclonedds-build` rejects unsupported IDL constructs and `@key @optional` fields with an error
+  instead of silently skipping them.
+
 ## [3.0.2] - 2026-10-18
 
 ### Fixed

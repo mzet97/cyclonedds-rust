@@ -40,6 +40,14 @@ struct Args {
     /// Skip attempting to use the idlc binary.
     #[arg(long)]
     no_idlc: bool,
+
+    /// Emit #[dds_typename(...)] on generated structs.
+    #[arg(long)]
+    dds_typename: bool,
+
+    /// Add a directory to the #include/import search path (repeatable).
+    #[arg(long = "include-dir", value_name = "DIR")]
+    include_dirs: Vec<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -60,6 +68,8 @@ fn main() -> Result<()> {
         output_dir: Some(output_dir.clone()),
         try_idlc: !args.no_idlc,
         module_name: args.module_name,
+        emit_dds_typename: args.dds_typename,
+        include_dirs: args.include_dirs,
     };
 
     compile_idl_with_options(&args.input, &options)
