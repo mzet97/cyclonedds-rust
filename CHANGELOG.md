@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `#[derive(DdsType)]` now round-trips `Option<String>` fields: an optional unbounded string
+  is stored inline as a `char*` and encoded with `OP_FLAG_OPT` (without `OP_FLAG_EXT`), matching
+  `idlc`. Previously the string bytes were reinterpreted as a pointer and read back as garbage.
+
 ## [3.0.2] - 2026-10-18
 
 ### Fixed
