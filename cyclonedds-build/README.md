@@ -4,7 +4,9 @@
 
 `build.rs` helper that compiles OMG IDL files into Rust source using [`cyclonedds-derive`](https://crates.io/crates/cyclonedds-derive) proc-macros (`DdsTypeDerive`, `DdsEnumDerive`, `DdsUnionDerive`, `DdsBitmaskDerive`).
 
-It first tries to shell out to the CycloneDDS C `idlc` compiler (found via `CYCLONEDDS_HOME/bin/idlc` or `PATH`) to obtain a full type descriptor; if `idlc` is not available, it falls back to a built-in, simplified IDL parser ([`src/idl_parser.rs`](src/idl_parser.rs)) covering common IDL constructs.
+It first tries to shell out to the CycloneDDS C `idlc` compiler (found via `CYCLONEDDS_HOME/bin/idlc` or `PATH`) to obtain a full type descriptor; if `idlc` is not available, it falls back to a built-in, simplified IDL parser ([`src/idl_parser.rs`](src/idl_parser.rs)).
+
+The built-in parser handles nested `module` blocks, multi-file `#include`/`import`, scoped type references, and `@optional` members. It can emit `#[dds_typename("<scope>::<Name>")]` so `DdsType::type_name()` matches the name the C `idlc`/C++ registers; this is opt-in.
 
 This crate is the engine behind both [`cyclonedds-idlc`](https://crates.io/crates/cyclonedds-idlc) (the standalone CLI) and [`cargo-cyclonedds`](https://crates.io/crates/cargo-cyclonedds) (the Cargo plugin).
 
@@ -12,7 +14,7 @@ This crate is the engine behind both [`cyclonedds-idlc`](https://crates.io/crate
 
 ```toml
 [build-dependencies]
-cyclonedds-build = "2.0"
+cyclonedds-build = "3.0"
 ```
 
 ```rust
@@ -27,7 +29,7 @@ fn main() {
 include!(concat!(env!("OUT_DIR"), "/types.rs"));
 ```
 
-For more control over the output directory, module name, or `CYCLONEDDS_HOME`, use `compile_idl_with_options` with a `CompileOptions` value instead of `compile_idl`.
+For more control, use `compile_idl_with_options` with a `CompileOptions` value instead of `compile_idl`. Its fields are `output_dir`, `module_name`, `cyclonedds_home`, `try_idlc`, `include_dirs` (search path for `#include`/`import`), and `emit_dds_typename` (emit `#[dds_typename]`, default `false`; CLI `--dds-typename`).
 
 ## Documentation
 
