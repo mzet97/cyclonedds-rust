@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Optional composite (`Option<Struct>`) members now compile and round-trip: codegen qualifies
+  `write_to_native` through `DdsType` and propagates `clone_out` errors instead of calling the
+  methods on the inner Rust type directly.
+
 ## [3.0.2] - 2026-10-18
 
 ### Fixed
