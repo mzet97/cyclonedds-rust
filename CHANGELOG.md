@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `cyclonedds-build`'s IDL tokenizer now accepts hexadecimal (`0x...`) integer literals and
+  floating-point literals (including exponents). Both previously failed to tokenize.
+
 ## [3.0.2] - 2026-10-18
 
 ### Fixed
