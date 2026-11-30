@@ -1707,12 +1707,10 @@ fn derive_bitmask_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // Generate to_bits / from_bits helpers and individual flag accessors
     let flag_getters: Vec<TokenStream2> = field_names
         .iter()
-        .enumerate()
-        .map(|(i, fname)| {
-            let mask = 1u64 << i;
+        .map(|fname| {
             quote! {
                 pub fn #fname(&self) -> bool {
-                    (self.__bits & #mask) != 0
+                    self.#fname
                 }
             }
         })
@@ -1720,17 +1718,11 @@ fn derive_bitmask_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let flag_setters: Vec<TokenStream2> = field_names
         .iter()
-        .enumerate()
-        .map(|(i, fname)| {
+        .map(|fname| {
             let method_name = format_ident!("set_{}", fname);
-            let mask = 1u64 << i;
             quote! {
                 pub fn #method_name(&mut self, value: bool) {
-                    if value {
-                        self.__bits |= #mask;
-                    } else {
-                        self.__bits &= !#mask;
-                    }
+                    self.#fname = value;
                 }
             }
         })
