@@ -9,6 +9,7 @@
 2 cyclonedds-test-suite/src/lib.rs
 4 cyclonedds-test-suite/tests/clone_out_invalid_pointer.rs
 1 cyclonedds-test-suite/tests/dynamic_cdr_roundtrip.rs
+4 cyclonedds-test-suite/tests/optional_composite.rs
 1 cyclonedds-test-suite/tests/parent_ownership.rs
 1 cyclonedds-test-suite/tests/parse_type_walk.rs
 6 cyclonedds-test-suite/tests/topic_filter_lifecycle.rs
