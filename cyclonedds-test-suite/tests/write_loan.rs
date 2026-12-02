@@ -216,6 +216,45 @@ fn loan_drop_populated_nested_string_does_not_double_free() {
     drop(loan);
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct LoanOptStringMsg {
+    id: i32,
+    note: Option<String>,
+}
+
+/// Same regression for an optional string, whose native field is an
+/// inline `DdsString` since the `Option<String>` derive fix: dropping a
+/// populated loan must free it exactly once, and a re-loaned sample must
+/// read back as zeroed (`None`).
+#[test]
+fn loan_drop_populated_optional_string_does_not_double_free() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let topic = participant
+        .create_topic::<LoanOptStringMsg>(&unique_topic("loan_drop_opt_string"))
+        .unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+
+    {
+        let mut loan = writer.request_loan().unwrap();
+        unsafe {
+            let sample = loan.get_mut();
+            sample.id = 1;
+            sample.note = DdsString::new("dropped").unwrap();
+        }
+    }
+
+    let mut loan = writer.request_loan().unwrap();
+    unsafe {
+        let sample = loan.get_mut();
+        assert_eq!(sample.id, 0);
+        assert!(sample.note.is_null());
+        sample.id = 2;
+    }
+    WriteLoan::write(loan).unwrap();
+}
+
 /// Same regression for a sequence field: its buffer is owned both by
 /// `DdsSequence::drop` and by the sertype sample destructor.
 #[test]
