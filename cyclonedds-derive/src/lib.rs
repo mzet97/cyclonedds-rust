@@ -160,6 +160,39 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         let primitive_type = field_typecode(field)?;
         let option_inner = option_inner_type(field_ty)?;
+        // `Option<Box<Composite>>` is how recursive types express an optional
+        // composite member. The wire layout is the composite's own, so the
+        // ops/write/clone generation below unwraps the `Box` and only the
+        // final cloned value is re-boxed. Boxed primitives/strings keep the
+        // existing (unsupported) paths.
+        let option_boxed_inner = option_inner.as_ref().and_then(box_inner_type);
+        let option_boxed_composite = match &option_boxed_inner {
+            Some(effective) => {
+                !is_enum
+                    && !is_direct_string(effective)
+                    && field_typecode_from_type(effective)?.is_none()
+            }
+            None => false,
+        };
+        if option_boxed_composite {
+            let effective = option_boxed_inner.as_ref().unwrap();
+            let effective_is_self = matches!(
+                effective,
+                Type::Path(TypePath { path, .. })
+                    if path.segments.last().map(|s| &s.ident) == Some(name)
+            );
+            if effective_is_self {
+                // The generated `ops()` expands the inner type's ops inline,
+                // so a self-referential member would recurse forever at
+                // runtime (mutually recursive types have the same problem
+                // through other member shapes). Reject the direct case at
+                // compile time with a readable message instead.
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "recursive optional composite members (Option<Box<Self>>) are not supported yet",
+                ));
+            }
+        }
         let direct_string = is_direct_string(field_ty);
         let direct_vec = direct_vec_info(field_ty)?;
         let direct_vec_string = is_direct_vec_string(field_ty)?;
@@ -220,6 +253,11 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     "optional keyed fields are not supported yet",
                 ));
             }
+            let ops_inner_ty = if option_boxed_composite {
+                option_boxed_inner.clone().unwrap()
+            } else {
+                inner_ty.clone()
+            };
             if is_enum {
                 main_ops_parts.push(quote! {
                     __ops.push(
@@ -257,10 +295,10 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     __ops.push(cyclonedds::OP_ADR | cyclonedds::OP_FLAG_OPT | cyclonedds::OP_FLAG_EXT | cyclonedds::TYPE_EXT);
                     __ops.push(#offset_expr);
                     __ops.push(0u32);
-                    __ops.push(<#inner_ty as cyclonedds::DdsType>::descriptor_size());
+                    __ops.push(<#ops_inner_ty as cyclonedds::DdsType>::descriptor_size());
                 });
                 tail_block_parts.push(quote! {
-                    __tail_blocks.push(<#inner_ty as cyclonedds::DdsType>::ops());
+                    __tail_blocks.push(<#ops_inner_ty as cyclonedds::DdsType>::ops());
                 });
                 quote! { 4u32 }
             }
@@ -576,10 +614,22 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                             ::std::ptr::null_mut()
                         },
                     }
+                } else if option_boxed_composite {
+                    let effective = option_boxed_inner.as_ref().unwrap();
+                    quote! {
+                        #field_name: if let Some(value) = &self.#field_name {
+                            <#effective as cyclonedds::DdsType>::write_to_native(
+                                ::std::ops::Deref::deref(value), arena,
+                            )? as *mut ::std::ffi::c_void
+                        } else {
+                            ::std::ptr::null_mut()
+                        },
+                    }
                 } else {
                     quote! {
                         #field_name: if let Some(value) = &self.#field_name {
-                            value.write_to_native(arena)? as *mut ::std::ffi::c_void
+                            <#inner_ty as cyclonedds::DdsType>::write_to_native(value, arena)?
+                                as *mut ::std::ffi::c_void
                         } else {
                             ::std::ptr::null_mut()
                         },
@@ -603,12 +653,25 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         Some(::std::ptr::read(__raw.#field_name as *const #inner_ty))
                     },
                 }
+            } else if option_boxed_composite {
+                let effective = option_boxed_inner.as_ref().unwrap();
+                quote! {
+                    #field_name: if __raw.#field_name.is_null() {
+                        None
+                    } else {
+                        Some(::std::boxed::Box::new(
+                            <#effective as cyclonedds::DdsType>::clone_out(
+                                __raw.#field_name as *const #effective,
+                            )?,
+                        ))
+                    },
+                }
             } else {
                 quote! {
                     #field_name: if __raw.#field_name.is_null() {
                         None
                     } else {
-                        Some(<#inner_ty as cyclonedds::DdsType>::clone_out(__raw.#field_name as *const #inner_ty))
+                        Some(<#inner_ty as cyclonedds::DdsType>::clone_out(__raw.#field_name as *const #inner_ty)?)
                     },
                 }
             });
@@ -1923,6 +1986,28 @@ fn option_inner_type(ty: &Type) -> syn::Result<Option<Type>> {
         return Ok(None);
     };
     Ok(Some(inner_ty.clone()))
+}
+
+/// The `T` in `Box<T>`, when `ty` is a single-argument `Box` path.
+fn box_inner_type(ty: &Type) -> Option<Type> {
+    let Type::Path(TypePath { path, .. }) = ty else {
+        return None;
+    };
+    let last = path.segments.last()?;
+    if last.ident != "Box" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    let collected_args = args.args.iter().collect::<Vec<_>>();
+    let [arg] = collected_args.as_slice() else {
+        return None;
+    };
+    let GenericArgument::Type(inner_ty) = arg else {
+        return None;
+    };
+    Some(inner_ty.clone())
 }
 
 fn sequence_typecode(ty: &Type) -> syn::Result<Option<TokenStream2>> {
