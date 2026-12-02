@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dropping a populated `WriteLoan` without writing no longer double-frees
   heap fields (`String`, sequences): the native destructor ran on drop and
   `dds_return_loan` freed the same contents again through the sertype
-  destructor. The sample is now zeroed after its destructor runs, so the
-  C side releases only the loan buffer.
+  destructor. `WriteLoan::drop` now leaves the sample untouched so the
+  sertype destructor is the single owner of the release; it also frees
+  pointed-to values of optional members, which clearing the sample first
+  would have leaked.
 - `#[derive(DdsType)]` now round-trips `Option<String>` fields: an optional unbounded string
   is stored inline as a `char*` and encoded with `OP_FLAG_OPT` (without `OP_FLAG_EXT`), matching
   `idlc`. Previously the string bytes were reinterpreted as a pointer and read back as garbage.

@@ -526,29 +526,21 @@ impl<T: DdsType> Drop for WriteLoan<T> {
     fn drop(&mut self) {
         if !self.written {
             unsafe {
-                // Run T::Native's destructor first: any DdsString/DdsSequence
-                // field the caller already populated before abandoning the
-                // loan owns real CycloneDDS-allocated memory that must be
-                // freed here (a no-op for still-zeroed fields, since
-                // DdsString/DdsSequence's Drop checks for the null/unreleased
-                // state). Skipping this would leak.
-                std::ptr::drop_in_place(self.sample.as_ptr());
-                // SAFETY: the sample is zero-initialized at request time, so
-                // the all-zero bit pattern is a valid T::Native. Restoring it
-                // after the destructor runs is required because
-                // dds_return_loan releases the sample through the sertype
-                // destructor (heap_loan_free -> ddsi_sertype_free_sample with
-                // DDS_FREE_ALL), which frees string/sequence contents a
-                // second time if the dangling pointers are left in place —
-                // the double free this guards against. Zeroing the whole
-                // sample also clears heap fields nested inside inline
-                // composite members. If dds_return_loan then fails, the
-                // buffer leaks but no memory is freed twice.
-                std::ptr::write_bytes(
-                    self.sample.as_ptr() as *mut u8,
-                    0,
-                    std::mem::size_of::<T::Native>(),
-                );
+                // SAFETY: do not run T::Native's destructor here, and do
+                // not clear the sample either. dds_return_loan releases the
+                // sample through the sertype destructor (heap_loan_free ->
+                // ddsi_sertype_free_sample with DDS_FREE_ALL), which walks
+                // the type's ops and frees every allocation exactly once:
+                // inline DdsString/DdsSequence contents (including heap
+                // fields nested inside inline composites) and, for
+                // OP_FLAG_OPT|OP_FLAG_EXT members, the pointed-to value.
+                // Running the Rust destructor first double-frees the inline
+                // fields; zeroing the sample afterwards instead leaks the
+                // external members, whose pointers it erases before the C
+                // walk can see them. Leaving the sample untouched keeps the
+                // C side the single owner of the release. If
+                // dds_return_loan itself fails, the sample stays registered
+                // in the writer's loan pool rather than being freed twice.
                 // Return the loan buffer itself.  dds_return_loan expects
                 // a *mut *mut c_void array.
                 let mut ptr = self.sample.as_ptr() as *mut c_void;
