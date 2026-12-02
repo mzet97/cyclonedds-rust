@@ -1,4 +1,5 @@
 use cyclonedds::*;
+use cyclonedds_test_suite::unique_topic;
 use std::time::Duration;
 
 #[repr(C)]
@@ -131,4 +132,115 @@ fn write_loan_keeps_writer_alive_after_original_handle_is_dropped() {
         std::thread::sleep(Duration::from_millis(20));
     }
     panic!("did not receive sample written after dropping the original writer handle");
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct LoanStringMsg {
+    id: i32,
+    note: String,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct LoanSeqMsg {
+    id: i32,
+    data: Vec<u8>,
+}
+
+/// Regression: dropping a populated loan without writing must free the
+/// heap fields exactly once. `WriteLoan::drop` runs the native destructor
+/// and `dds_return_loan` frees the sample contents again via the sertype
+/// destructor, which aborted with a double free for string fields.
+#[test]
+fn loan_drop_populated_string_does_not_double_free() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let topic = participant
+        .create_topic::<LoanStringMsg>(&unique_topic("loan_drop_string"))
+        .unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+
+    {
+        let mut loan = writer.request_loan().unwrap();
+        unsafe {
+            let sample = loan.get_mut();
+            sample.id = 1;
+            sample.note = DdsString::new("dropped").unwrap();
+        }
+        // Loan dropped here without being written.
+    }
+
+    // The writer loan pool must still be usable afterwards.
+    let mut loan = writer.request_loan().unwrap();
+    unsafe {
+        let sample = loan.get_mut();
+        assert_eq!(sample.id, 0);
+        assert!(sample.note.is_null());
+        sample.id = 2;
+        sample.note = DdsString::new("written").unwrap();
+    }
+    WriteLoan::write(loan).unwrap();
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct LoanOuterMsg {
+    inner: LoanStringMsg,
+    tail: i32,
+}
+
+/// Same regression with the string nested inside an inline composite
+/// member: zeroing only the top-level fields would leave the nested
+/// dangling pointer for the sertype destructor to free a second time.
+#[test]
+fn loan_drop_populated_nested_string_does_not_double_free() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let topic = participant
+        .create_topic::<LoanOuterMsg>(&unique_topic("loan_drop_nested"))
+        .unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+
+    {
+        let mut loan = writer.request_loan().unwrap();
+        unsafe {
+            let sample = loan.get_mut();
+            sample.inner.id = 1;
+            sample.inner.note = DdsString::new("nested").unwrap();
+            sample.tail = 9;
+        }
+    }
+
+    let loan = writer.request_loan().unwrap();
+    drop(loan);
+}
+
+/// Same regression for a sequence field: its buffer is owned both by
+/// `DdsSequence::drop` and by the sertype sample destructor.
+#[test]
+fn loan_drop_populated_sequence_does_not_double_free() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let topic = participant
+        .create_topic::<LoanSeqMsg>(&unique_topic("loan_drop_seq"))
+        .unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+
+    {
+        let mut loan = writer.request_loan().unwrap();
+        unsafe {
+            let sample = loan.get_mut();
+            sample.id = 1;
+            sample.data = DdsSequence::from_slice(&[1u8, 2, 3]).unwrap();
+        }
+    }
+
+    let mut loan = writer.request_loan().unwrap();
+    unsafe {
+        let sample = loan.get_mut();
+        assert_eq!(sample.id, 0);
+        assert_eq!(sample.data.len(), 0);
+    }
+    WriteLoan::write(loan).unwrap();
 }

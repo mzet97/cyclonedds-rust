@@ -13,7 +13,7 @@
 1 cyclonedds-test-suite/tests/parse_type_walk.rs
 6 cyclonedds-test-suite/tests/topic_filter_lifecycle.rs
 4 cyclonedds-test-suite/tests/union_unknown_discriminator.rs
-5 cyclonedds-test-suite/tests/write_loan.rs
+10 cyclonedds-test-suite/tests/write_loan.rs
 1 cyclonedds-test-suite/tests/write_loan_async.rs
 1 cyclonedds/examples/no_std_types.rs
 1 cyclonedds/examples/pub.rs
