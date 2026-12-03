@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dropping a populated `WriteLoan` without writing no longer double-frees
+  heap fields (`String`, sequences): the native destructor ran on drop and
+  `dds_return_loan` freed the same contents again through the sertype
+  destructor. `WriteLoan::drop` now leaves the sample untouched so the
+  sertype destructor is the single owner of the release; it also frees
+  pointed-to values of optional members, which clearing the sample first
+  would have leaked.
+- `#[derive(DdsType)]` now round-trips `Option<String>` fields: an optional unbounded string
+  is stored inline as a `char*` and encoded with `OP_FLAG_OPT` (without `OP_FLAG_EXT`), matching
+  `idlc`. Previously the string bytes were reinterpreted as a pointer and read back as garbage.
+- Optional composite (`Option<Struct>`) members now compile and round-trip: codegen qualifies
+  `write_to_native` through `DdsType` and propagates `clone_out` errors instead of calling the
+  methods on the inner Rust type directly. `Option<Box<Struct>>` is unwrapped to the composite's
+  wire layout and re-boxed on read; the self-recursive form (`Option<Box<Self>>`) is rejected
+  at compile time, since the generated `ops()` expands the inner type inline.
 - `#[derive(DdsBitmask)]`'s generated flag getters and setters now read and write the
   struct's fields. They previously referenced a non-existent `__bits` field and did not compile.
 
