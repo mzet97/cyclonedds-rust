@@ -764,12 +764,27 @@ fn field_metadata_impl_struct(s: &IdlStruct, scope: &[&str], symbols: &SymbolTab
     for (index, field) in s.fields.iter().enumerate() {
         let optional = field.annotations.iter().any(|a| a.name == "optional");
         let key = field.annotations.iter().any(|a| a.name == "key");
+        // An explicit `@id(n)` overrides the sequential member id, and
+        // `@hash_id("name")` records the hashed-id name; both shape the
+        // type identity consumers derive from the schema.
+        let member_id = field
+            .annotations
+            .iter()
+            .find(|a| a.name == "id")
+            .and_then(|a| a.params.first())
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(index as u32);
+        let hash_id_name = field
+            .annotations
+            .iter()
+            .find(|a| a.name == "hash_id")
+            .and_then(|a| a.params.first());
         out.push_str("                cyclonedds::DynamicFieldSchema {\n");
         out.push_str("                    name: ");
         out.push_str(&format!("{:?}", field.name));
         out.push_str(".to_string(),\n");
         out.push_str("                    member_id: ");
-        out.push_str(&index.to_string());
+        out.push_str(&member_id.to_string());
         out.push_str(",\n");
         out.push_str("                    value: ");
         out.push_str(&schema_expr(&field.ty, scope, symbols));
@@ -782,7 +797,14 @@ fn field_metadata_impl_struct(s: &IdlStruct, scope: &[&str], symbols: &SymbolTab
         out.push_str(",\n");
         out.push_str("                    external: false,\n");
         out.push_str("                    must_understand: false,\n");
-        out.push_str("                    hash_id_name: None,\n");
+        match hash_id_name {
+            Some(hash_name) => {
+                out.push_str("                    hash_id_name: Some(");
+                out.push_str(&format!("{hash_name:?}"));
+                out.push_str(".to_string()),\n");
+            }
+            None => out.push_str("                    hash_id_name: None,\n"),
+        }
         out.push_str("                },\n");
     }
     out.push_str("            ],\n");

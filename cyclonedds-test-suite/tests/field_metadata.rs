@@ -194,6 +194,22 @@ fn field_get_and_set() {
 }
 
 #[test]
+fn explicit_member_ids_are_preserved() {
+    let schema = <field_meta::WithIds as DdsFieldMetadata>::field_schema();
+    let DynamicTypeSchema::Struct { fields, .. } = schema else {
+        panic!("unexpected schema: {schema:?}");
+    };
+    assert_eq!(fields[0].name, "first");
+    assert_eq!(fields[0].member_id, 7);
+    assert_eq!(fields[0].hash_id_name, None);
+    assert_eq!(fields[1].name, "second");
+    assert_eq!(fields[1].member_id, 1);
+    assert_eq!(fields[1].hash_id_name.as_deref(), Some("second_name"));
+    assert_eq!(fields[2].name, "third");
+    assert_eq!(fields[2].member_id, 2);
+}
+
+#[test]
 fn missing_required_field_is_an_error() {
     let sample = sample();
     let mut value = sample.to_dynamic_value();

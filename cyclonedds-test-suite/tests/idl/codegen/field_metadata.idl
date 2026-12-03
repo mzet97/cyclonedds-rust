@@ -42,4 +42,10 @@ module field_meta {
     default:
       long fallback;
   };
+
+  struct WithIds {
+    @id(7) long first;
+    @hash_id("second_name") long second;
+    long third;
+  };
 };
