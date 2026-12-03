@@ -564,6 +564,7 @@ impl<'a> Parser<'a> {
                         match self.advance() {
                             Some(Token::Ident(s)) => ps.push(s.clone()),
                             Some(Token::IntLit(v)) => ps.push(v.to_string()),
+                            Some(Token::FloatLit(v)) => ps.push(v.to_string()),
                             Some(Token::StrLit(s)) => ps.push(s.clone()),
                             _ => {}
                         }
@@ -1219,5 +1220,29 @@ mod tests {
         "#;
         let file = parse_idl(idl).unwrap();
         assert_eq!(file.types.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_annotation_literal_params() {
+        // Annotation params keep numeric literals as strings; the float
+        // case used to be dropped silently once FloatLit existed.
+        let idl = "@value(1.5) @range(0x10) struct S { long x; };";
+        let file = parse_idl(idl).unwrap();
+        let crate::idl_parser::IdlType::Struct(s) = &file.types[0] else {
+            panic!("expected struct");
+        };
+        assert_eq!(s.annotations.len(), 2);
+        assert_eq!(s.annotations[0].params, vec!["1.5".to_string()]);
+        assert_eq!(s.annotations[1].params, vec!["16".to_string()]);
+    }
+
+    #[test]
+    fn test_parse_hex_bound_and_case() {
+        let idl = r#"
+            struct A { long data[0x10]; };
+            union U switch (long) { case 0xFF: long a; default: long b; };
+        "#;
+        let file = parse_idl(idl).unwrap();
+        assert_eq!(file.types.len(), 2);
     }
 }
