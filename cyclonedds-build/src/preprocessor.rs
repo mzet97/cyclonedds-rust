@@ -5,6 +5,7 @@
 //! delegates to the `mcpp` C preprocessor, which supports both. This module implements
 //! the include subset the built-in parser needs. It does not expand macros.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,7 +25,8 @@ pub struct Preprocessed {
 pub fn preprocess(root: &Path, include_dirs: &[PathBuf]) -> Result<Preprocessed, String> {
     let mut files = Vec::new();
     let mut stack = Vec::new();
-    let source = expand(root, include_dirs, &mut stack, &mut files)?;
+    let mut expanded = HashSet::new();
+    let source = expand(root, include_dirs, &mut stack, &mut files, &mut expanded)?;
     Ok(Preprocessed { source, files })
 }
 
@@ -39,12 +41,20 @@ fn expand(
     include_dirs: &[PathBuf],
     stack: &mut Vec<PathBuf>,
     files: &mut Vec<PathBuf>,
+    expanded: &mut HashSet<PathBuf>,
 ) -> Result<String, String> {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if stack.iter().any(|seen| seen == &canonical) {
         let mut chain: Vec<String> = stack.iter().map(|p| p.display().to_string()).collect();
         chain.push(canonical.display().to_string());
         return Err(format!("include cycle: {}", chain.join(" -> ")));
+    }
+    // A file already expanded in this compilation (reached through a
+    // different include path, e.g. a diamond) contributes its definitions
+    // once. Directive lines are not evaluated, so include guards and
+    // `#pragma once` cannot protect against re-expansion on their own.
+    if !expanded.insert(canonical.clone()) {
+        return Ok(String::new());
     }
 
     let text = fs::read_to_string(path)
@@ -59,7 +69,7 @@ fn expand(
         let trimmed = line.trim_start();
         if let Some(spec) = parse_include_line(trimmed).or_else(|| parse_import_line(trimmed)) {
             let resolved = resolve(&spec, including_dir, include_dirs)?;
-            out.push_str(&expand(&resolved, include_dirs, stack, files)?);
+            out.push_str(&expand(&resolved, include_dirs, stack, files, expanded)?);
             out.push('\n');
         } else if trimmed.starts_with('#') {
             // Other directives (#pragma, ...) are dropped.
@@ -207,6 +217,31 @@ mod tests {
 
         let pre = preprocess(&a, &[]).unwrap();
         assert!(pre.source.contains("struct B"));
+    }
+
+    #[test]
+    fn diamond_include_expands_common_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            &dir.path().join("common.idl"),
+            "struct Common { long x; };\n",
+        );
+        write(
+            &dir.path().join("b.idl"),
+            "#include \"common.idl\"\nstruct B { Common c; };\n",
+        );
+        write(
+            &dir.path().join("c.idl"),
+            "#include \"common.idl\"\nstruct C { Common c; };\n",
+        );
+        let root = dir.path().join("root.idl");
+        write(&root, "#include \"b.idl\"\n#include \"c.idl\"\n");
+
+        let pre = preprocess(&root, &[]).unwrap();
+        assert_eq!(pre.source.matches("struct Common").count(), 1);
+        assert!(pre.source.contains("struct B"));
+        assert!(pre.source.contains("struct C"));
+        assert_eq!(pre.files.len(), 4);
     }
 
     #[test]

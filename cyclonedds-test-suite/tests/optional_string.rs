@@ -54,3 +54,64 @@ fn optional_string_round_trips() {
     let sample = taken.iter().find(|s| s.id == 2).expect("id=2 sample");
     assert_eq!(sample.note, None);
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct MidOptionalStringMessage {
+    #[key]
+    id: i32,
+    note: Option<String>,
+    tail: i64,
+}
+
+/// The optional string is not the last member here, and `Some("")` must
+/// stay distinct from `None` (allocated empty string vs null pointer).
+#[test]
+fn optional_string_mid_field_and_empty_round_trip() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let subscriber = participant.create_subscriber().unwrap();
+    let topic = participant
+        .create_topic::<MidOptionalStringMessage>(&unique_topic("optional_string_mid"))
+        .unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+    let reader = subscriber.create_reader(&topic).unwrap();
+
+    short_delay();
+
+    for sample in [
+        MidOptionalStringMessage {
+            id: 1,
+            note: Some(String::new()),
+            tail: 10,
+        },
+        MidOptionalStringMessage {
+            id: 2,
+            note: None,
+            tail: 20,
+        },
+        MidOptionalStringMessage {
+            id: 3,
+            note: Some("mid".to_string()),
+            tail: 30,
+        },
+    ] {
+        writer.write(&sample).unwrap();
+    }
+
+    assert!(wait_for(Duration::from_secs(2), || reader
+        .read()
+        .unwrap()
+        .len()
+        >= 3));
+    let taken = reader.take().unwrap();
+    assert_eq!(taken.len(), 3);
+    for expected in [(1, Some(""), 10), (2, None, 20), (3, Some("mid"), 30)] {
+        let sample = taken
+            .iter()
+            .find(|s| s.id == expected.0)
+            .unwrap_or_else(|| panic!("id={} sample", expected.0));
+        assert_eq!(sample.note.as_deref(), expected.1);
+        assert_eq!(sample.tail, expected.2);
+    }
+}
