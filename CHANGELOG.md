@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at compile time, since the generated `ops()` expands the inner type inline.
 - `#[derive(DdsBitmask)]`'s generated flag getters and setters now read and write the
   struct's fields. They previously referenced a non-existent `__bits` field and did not compile.
+- `cyclonedds-build`'s IDL tokenizer now accepts hexadecimal (`0x...`) integer literals and
+  floating-point literals (including exponents). Both previously failed to tokenize.
 
 ## [3.0.2] - 2026-10-18
 
