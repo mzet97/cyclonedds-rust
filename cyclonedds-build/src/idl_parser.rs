@@ -225,7 +225,39 @@ fn collect_scoped_types<'a>(
 pub fn parse_idl(input: &str) -> Result<IdlFile, String> {
     let tokens = tokenize(input)?;
     let mut parser = Parser::new(&tokens);
-    parser.parse_file()
+    let file = parser.parse_file()?;
+    // Two types with the same fully-qualified name cannot both be
+    // represented; the symbol table would silently keep only one for
+    // reference resolution while code generation emitted both.
+    let mut seen = std::collections::HashSet::new();
+    for scoped in file.scoped_types() {
+        let qualified = scoped.qualified_name();
+        if !seen.insert(qualified.clone()) {
+            return Err(format!("duplicate type definition: `{qualified}`"));
+        }
+    }
+    Ok(file)
+}
+
+/// Append a definition to a definition list, merging a module into an
+/// earlier module of the same name at this scope when one exists. IDL
+/// modules can be reopened to add definitions; emitting two Rust modules
+/// of the same name would not compile.
+fn push_definition(defs: &mut Vec<Definition>, def: Definition) {
+    if let Definition::Module(incoming) = def {
+        if let Some(Definition::Module(existing)) = defs
+            .iter_mut()
+            .find(|d| matches!(d, Definition::Module(m) if m.name == incoming.name))
+        {
+            for child in incoming.definitions {
+                push_definition(&mut existing.definitions, child);
+            }
+            return;
+        }
+        defs.push(Definition::Module(incoming));
+    } else {
+        defs.push(def);
+    }
 }
 
 //----------------------------------------------------------------------
@@ -596,7 +628,7 @@ impl<'a> Parser<'a> {
         while self.peek().is_some() && terminator.as_ref() != self.peek() {
             let annotations = self.parse_annotations()?;
             if let Some(def) = self.parse_definition(annotations)? {
-                defs.push(def);
+                push_definition(&mut defs, def);
             }
         }
         Ok(defs)
@@ -1321,6 +1353,51 @@ mod tests {
     }
 
     #[test]
+    fn test_reopened_modules_are_merged() {
+        let idl = r#"
+            module Geometry {
+                struct Point { long x; };
+            };
+            module Geometry {
+                struct Pose { Point p; };
+                module Inner { struct A { long a; }; };
+            };
+            module Geometry {
+                module Inner { struct B { long b; }; };
+            };
+        "#;
+        let file = parse_idl(idl).unwrap();
+        assert_eq!(file.definitions.len(), 1);
+        let Definition::Module(geometry) = &file.definitions[0] else {
+            panic!("expected merged Geometry module");
+        };
+        assert_eq!(geometry.definitions.len(), 3);
+        let inner = geometry
+            .definitions
+            .iter()
+            .find_map(|d| match d {
+                Definition::Module(m) if m.name == "Inner" => Some(m),
+                _ => None,
+            })
+            .expect("merged Inner module");
+        assert_eq!(inner.definitions.len(), 2);
+        let scoped = file.scoped_types();
+        let names: Vec<&str> = scoped.iter().map(|t| t.name()).collect();
+        assert_eq!(names, vec!["Point", "Pose", "A", "B"]);
+    }
+
+    #[test]
+    fn test_duplicate_type_definition_errors() {
+        let idl = r#"
+            module M { struct Same { long a; }; };
+            module M { struct Same { long b; }; };
+        "#;
+        let err = parse_idl(idl).unwrap_err();
+        assert!(err.contains("duplicate type definition"), "{err}");
+        assert!(err.contains("M::Same"), "{err}");
+    }
+
+    #[test]
     fn test_unsupported_construct_errors() {
         let idl = r#"
             interface Foo {
@@ -1341,6 +1418,7 @@ mod tests {
         "#;
         let err = parse_idl(idl).unwrap_err();
         assert!(err.contains("@optional"), "{err}");
+    }
 
     #[test]
     fn test_parse_const_literals() {
@@ -1379,5 +1457,4 @@ mod tests {
         let file = parse_idl(idl).unwrap();
         assert_eq!(file.definitions.len(), 2);
     }
-}
 }
