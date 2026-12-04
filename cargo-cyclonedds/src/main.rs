@@ -47,6 +47,14 @@ enum Commands {
         /// Skip attempting to use the idlc binary.
         #[arg(long)]
         no_idlc: bool,
+
+        /// Emit #[dds_typename(...)] on generated structs.
+        #[arg(long)]
+        dds_typename: bool,
+
+        /// Add a directory to the #include/import search path (repeatable).
+        #[arg(long = "include-dir", value_name = "DIR")]
+        include_dirs: Vec<PathBuf>,
     },
 }
 
@@ -60,6 +68,8 @@ fn main() -> Result<()> {
             cyclonedds_home,
             module_name,
             no_idlc,
+            dds_typename,
+            include_dirs,
         } => {
             if !idl_file.exists() {
                 anyhow::bail!("IDL file not found: {}", idl_file.display());
@@ -76,6 +86,8 @@ fn main() -> Result<()> {
                 output_dir: Some(out_dir.clone()),
                 try_idlc: !no_idlc,
                 module_name,
+                emit_dds_typename: dds_typename,
+                include_dirs,
             };
 
             compile_idl_with_options(&idl_file, &options)
