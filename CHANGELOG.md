@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name the C `idlc`/C++ registers (`CompileOptions::emit_dds_typename`; CLI `--dds-typename`).
   It is off by default to preserve existing generated type names.
 - `@optional` members generate `Option<T>`; scoped type references resolve to correct Rust paths.
+- `cyclonedds-build` emits `impl cyclonedds::DdsFieldMetadata` for every generated type. The
+  trait exposes the type's `DynamicTypeSchema`, converts typed samples to and from `DynamicValue`,
+  and provides field get/set by name, so tools can build generic topic inspectors and send forms
+  without runtime reflection. It is available with the `native` feature. Explicit `@id(n)` and
+  `@hash_id("name")` annotations on struct members are preserved as `member_id`/`hash_id_name`
+  in the generated schema.
+
 
 ### Changed
 
