@@ -1339,20 +1339,6 @@ mod tests {
     }
 
     #[test]
-    fn test_tokenize_hex_and_float() {
-        let tokens = tokenize("0xFF 1.25 1e10 -2.5").unwrap();
-        assert_eq!(
-            tokens,
-            vec![
-                Token::IntLit(255),
-                Token::FloatLit(1.25),
-                Token::FloatLit(1e10),
-                Token::FloatLit(-2.5),
-            ]
-        );
-    }
-
-    #[test]
     fn test_reopened_modules_are_merged() {
         let idl = r#"
             module Geometry {
@@ -1398,26 +1384,17 @@ mod tests {
     }
 
     #[test]
-    fn test_unsupported_construct_errors() {
-        let idl = r#"
-            interface Foo {
-                void op();
-            };
-        "#;
-        let err = parse_idl(idl).unwrap_err();
-        assert!(err.contains("unsupported construct"), "{err}");
-        assert!(err.contains("interface"), "{err}");
-    }
-
-    #[test]
-    fn test_key_optional_errors() {
-        let idl = r#"
-            struct Bad {
-                @key @optional long x;
-            };
-        "#;
-        let err = parse_idl(idl).unwrap_err();
-        assert!(err.contains("@optional"), "{err}");
+    fn test_tokenize_hex_and_float() {
+        let tokens = tokenize("0xFF 1.25 1e10 -2.5").unwrap();
+        assert_eq!(
+            tokens,
+            vec![
+                Token::IntLit(255),
+                Token::FloatLit(1.25),
+                Token::FloatLit(1e10),
+                Token::FloatLit(-2.5),
+            ]
+        );
     }
 
     #[test]
@@ -1456,5 +1433,28 @@ mod tests {
         "#;
         let file = parse_idl(idl).unwrap();
         assert_eq!(file.definitions.len(), 2);
+    }
+
+    #[test]
+    fn test_unsupported_construct_errors() {
+        let idl = r#"
+            interface Foo {
+                void op();
+            };
+        "#;
+        let err = parse_idl(idl).unwrap_err();
+        assert!(err.contains("unsupported construct"), "{err}");
+        assert!(err.contains("interface"), "{err}");
+    }
+
+    #[test]
+    fn test_key_optional_errors() {
+        let idl = r#"
+            struct Bad {
+                @key @optional long x;
+            };
+        "#;
+        let err = parse_idl(idl).unwrap_err();
+        assert!(err.contains("@optional"), "{err}");
     }
 }
