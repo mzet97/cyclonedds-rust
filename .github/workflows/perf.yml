@@ -1,0 +1,146 @@
+name: Perf
+
+# Performance regression gate.
+#
+# The gate measures base and head on the SAME runner and compares the ratio
+# between the two. A versioned absolute baseline does not work: GitHub runners
+# change hardware, and the comparison would start measuring the machine rather
+# than the code.
+#
+# Network benches (latency, throughput, ipc_comparison, config_comparison,
+# async_read) are never a gate: DDS discovery and a shared domain are far too
+# noisy. They run weekly, for information only.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bench-gate:
+    name: Bench gate (cdr + conversions)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    env:
+      CYCLONEDDS_URI: <CycloneDDS><Domain><General><NetworkInterfaceAddress>lo</NetworkInterfaceAddress></General></Domain></CycloneDDS>
+      PERF_TOLERANCE: "15"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: perf-gate-${{ hashFiles('Cargo.lock') }}
+          cache-targets: false
+
+      - name: Install critcmp
+        run: cargo install critcmp --locked
+
+      - name: Resolve base and head
+        id: shas
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          if [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="$(git rev-parse "$head^")"
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base head=$head"
+
+      - name: Measure base
+        run: |
+          set -euo pipefail
+          git checkout --detach "${{ steps.shas.outputs.base }}"
+          # The base may not have the `conversions` bench yet; in that case the
+          # gate covers `cdr` only and starts covering `conversions` on its own
+          # once the bench lands on main.
+          benches="--bench cdr"
+          if [ -f cyclonedds-bench/benches/conversions.rs ]; then
+            benches="$benches --bench conversions"
+          fi
+          cargo bench -p cyclonedds-bench $benches -- --save-baseline base
+
+      - name: Measure head
+        run: |
+          set -euo pipefail
+          git checkout --detach "${{ steps.shas.outputs.head }}"
+          benches="--bench cdr"
+          if [ -f cyclonedds-bench/benches/conversions.rs ]; then
+            benches="$benches --bench conversions"
+          fi
+          cargo bench -p cyclonedds-bench $benches -- --save-baseline head
+
+      - name: Compare base vs head
+        run: bash scripts/ci/check-bench-regression.sh base head "$PERF_TOLERANCE"
+
+      - name: Upload criterion data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: criterion-gate
+          path: target/criterion
+          retention-days: 7
+
+  bench-informational:
+    name: Network benches (informational)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    env:
+      CYCLONEDDS_URI: <CycloneDDS><Domain><General><NetworkInterfaceAddress>lo</NetworkInterfaceAddress></General></Domain></CycloneDDS>
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          key: perf-informational-${{ hashFiles('Cargo.lock') }}
+          cache-targets: false
+
+      # `throughput` is left out on purpose: every iteration writes 1000
+      # messages without draining the reader and then hits a 30 s timeout
+      # (benches/throughput.rs:61), so the bench measures a timeout, not
+      # throughput.
+      - name: Run network benches
+        run: |
+          set -uo pipefail
+          for bench in latency ipc_comparison config_comparison; do
+            cargo bench -p cyclonedds-bench --bench "$bench" -- --save-baseline informational \
+              || echo "FAILED $bench"
+          done
+          cargo bench -p cyclonedds-bench --features async --bench async_read \
+            -- --save-baseline informational || echo "FAILED async_read"
+
+      - name: Upload criterion data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: criterion-informational
+          path: target/criterion
+          retention-days: 30
