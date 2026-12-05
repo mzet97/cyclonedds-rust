@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-05
+
 ### Added
 
 - `cyclonedds-build` parses nested `module` blocks and emits nested Rust modules.
@@ -22,7 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without runtime reflection. It is available with the `native` feature. Explicit `@id(n)` and
   `@hash_id("name")` annotations on struct members are preserved as `member_id`/`hash_id_name`
   in the generated schema.
-
+- `cyclonedds-bench/benches/conversions.rs`: deterministic, network-free bench of
+  `to_native_value` / `write_to_native` / `clone_out`.
+- Performance regression gate: `.github/workflows/perf.yml` measures base and head on the same
+  runner and compares them with `scripts/ci/check-bench-regression.sh`;
+  `cyclonedds-test-suite/tests/alloc_budget.rs` asserts exact per-iteration allocation budgets.
+  Network benches run weekly and are informational only.
 
 ### Changed
 
@@ -30,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `emit_dds_typename`; exhaustive struct literals must add them (or use `..Default::default()`).
 - `cyclonedds-build` rejects unsupported IDL constructs and `@key @optional` fields with an error
   instead of silently skipping them.
+- `CdrSerializer` / `CdrDeserializer` now build the CDR stream descriptor once per type instead
+  of on every call. It used to be rebuilt by `serialize`, `serialize_key`,
+  `serialize_to_buffer`, `serialize_key_to_buffer`, `deserialize`, `deserialize_key`, and by both
+  attempts in `DataWriter::write_cdr`. Criterion on the same host: `cdr_serialize_pose`
+  438 ns -> 106 ns (4.12x), `cdr_serialize_point` 182 ns -> 80 ns (2.27x); all 11 `cdr`
+  benchmarks improved.
+- `DdsString::new` no longer allocates a `CString` per string just to produce the trailing NUL;
+  short strings use a stack buffer. Rust-side allocations per iteration for a type with four
+  `String` fields dropped from 4 to 0 in `to_native_value` and from 14 to 3 in
+  `CdrSerializer::serialize`.
 
 ### Fixed
 
@@ -52,6 +69,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   struct's fields. They previously referenced a non-existent `__bits` field and did not compile.
 - `cyclonedds-build`'s IDL tokenizer now accepts hexadecimal (`0x...`) integer literals and
   floating-point literals (including exponents). Both previously failed to tokenize.
+- The `config_comparison` bench panicked on two topics with the same name and different QoS
+  (`DDS_RETCODE_INCONSISTENT_POLICY`); each QoS variant now has its own topic name.
+
+### Dependencies
+
+- anyhow 1.0.105, clap 4.6.10, ctrlc 3.5.3, syn 3.0.10, postcard 1.2.0, serde_json 1.0.154.
+- GitHub Actions: codeql-action 4.39.0 (init+analyze as a pair), actions group
+  (`Swatinem/rust-cache`, `taiki-e/install-action`), `aquasecurity/trivy-action`,
+  `anchore/sbom-action/download-syft` 0.24.3.
 
 ## [3.0.2] - 2026-10-18
 

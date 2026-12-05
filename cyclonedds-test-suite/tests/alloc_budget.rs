@@ -17,32 +17,53 @@
 //! contaminate it.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use cyclonedds::write_arena::WriteArena;
 use cyclonedds::{CdrEncoding, CdrSerializer, DdsNativeValue, DdsType, DdsTypeDerive};
 
 struct Counting;
 
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    /// Allocations made by the *current* thread.
+    ///
+    /// A process-wide counter is not usable here: the test binary runs its
+    /// tests in parallel, and allocations from other tests' threads land in
+    /// the measurement window. That is not hypothetical -- with the default
+    /// thread count this test measured 4 and 7 allocations per iteration
+    /// instead of 0 and 4.
+    static ALLOCS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn bump() {
+    // `try_with` instead of `with`: a thread can allocate after its TLS has
+    // been destroyed, and panicking inside the global allocator is not an
+    // option.
+    let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+fn current() -> usize {
+    ALLOCS.try_with(|c| c.get()).unwrap_or(0)
+}
 
 // SAFETY: the `GlobalAlloc` contract is delegated entirely to `System`; the
-// only extra effect is an atomic counter, which touches neither the returned
-// pointer nor the layout.
+// only extra effect is a thread-local counter, which touches neither the
+// returned pointer nor the layout.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        bump();
         // SAFETY: same delegation to `System`, with the received layout.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` and `layout` came from `alloc`/`realloc` of this allocator.
+        // SAFETY: `ptr` and `layout` came from `alloc`/`realloc` of this
+        // allocator.
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        bump();
         // SAFETY: same as `dealloc`, with the new size.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
@@ -99,8 +120,12 @@ fn nested() -> Nested {
     }
 }
 
-/// Allocations per iteration: minimum across batches, to ignore noise from
-/// other tests in the same binary.
+/// Allocations per iteration on this thread.
+///
+/// The counter is thread-local, so other tests in the same binary cannot
+/// contaminate it. The minimum across batches is kept as a second guard
+/// against a one-off allocation inside the measured closure (a lazy TLS or
+/// page-fault-driven first touch, for instance).
 fn allocs_per_iter<F: FnMut()>(mut f: F) -> usize {
     const BATCHES: usize = 5;
     const ITERS: usize = 200;
@@ -111,11 +136,11 @@ fn allocs_per_iter<F: FnMut()>(mut f: F) -> usize {
 
     let mut best = usize::MAX;
     for _ in 0..BATCHES {
-        let before = ALLOCS.load(Ordering::Relaxed);
+        let before = current();
         for _ in 0..ITERS {
             f();
         }
-        let per = (ALLOCS.load(Ordering::Relaxed) - before) / ITERS;
+        let per = (current() - before) / ITERS;
         best = best.min(per);
     }
     best
