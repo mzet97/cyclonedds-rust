@@ -1,4 +1,5 @@
 1 cyclonedds-bench/benches/cdr.rs
+1 cyclonedds-bench/benches/conversions.rs
 65 cyclonedds-cli/src/main.rs
 7 cyclonedds-derive/src/lib.rs
 27 cyclonedds-rust-sys/src/lib.rs
@@ -7,6 +8,7 @@
 1 cyclonedds-test-suite/examples/interop_pub.rs
 1 cyclonedds-test-suite/examples/interop_sub.rs
 2 cyclonedds-test-suite/src/lib.rs
+8 cyclonedds-test-suite/tests/alloc_budget.rs
 4 cyclonedds-test-suite/tests/clone_out_invalid_pointer.rs
 1 cyclonedds-test-suite/tests/dynamic_cdr_roundtrip.rs
 4 cyclonedds-test-suite/tests/optional_composite.rs

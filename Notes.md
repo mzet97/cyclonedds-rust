@@ -7,11 +7,18 @@ dos PRs e `cargo audit` local. Data da coleta: sessão de 2026-10-17
 achado tem severidade, evidência e disposição (corrigido / aceito /
 bloqueado / monitorar).
 
+**Atualização de 2026-12-05** (segunda sessão: triagem de PRs + campanha de
+performance). As seções 1, 2.2 e 2.3 foram revisadas contra o estado real do
+GitHub; a tabela de PRs abertos da sessão anterior foi preservada em §2.4 como
+histórico. Itens ainda abertos estão em §6.
+
 ## 1. Resumo executivo
 
 - **Não há vulnerabilidade aberta conhecida no GitHub hoje:** Code
   Scanning com **0 alertas abertos** (176 no total: 145 `fixed`, 31
   `dismissed/mitigated`) e Dependabot com **0 alertas abertos**.
+  *(2026-12-05: 1 alerta `rust/access-invalid-pointer` está aberto em
+  `cyclonedds/src/sample.rs:125` — ver §2.2 e §6. Dependabot segue com 0.)*
 - Os PRs de segurança (#40, #42–#45) já foram mergeados; o #46 foi
   fechado sem merge por concluir falso positivo. O que restava aberto
   eram 10 PRs do Dependabot.
@@ -23,7 +30,7 @@ bloqueado / monitorar).
   transitivo (`atomic-polyfill`, RUSTSEC-2023-0089) — risco baixo,
   monitorar (F-06).
 
-## 2. Inventário de PRs (61 PRs: 10 abertos, 51 fechados/mergeados)
+## 2. Inventário de PRs (88 PRs: 9 abertos, 38 mergeados, 41 fechados)
 
 ### 2.1 PRs de segurança (CodeQL) — todos resolvidos
 
@@ -40,8 +47,13 @@ bloqueado / monitorar).
 
 | Regra | Total | Fixed | Dismissed | Abertos |
 |---|---:|---:|---:|---:|
-| `rust/access-invalid-pointer` (error) | 156 | 125 | 31 | **0** |
+| `rust/access-invalid-pointer` (error) | 156 | 125 | 31 | **1** |
 | `rust/unused-variable` (warning) | 20 | 20 | 0 | **0** |
+
+O alerta aberto (2026-12-05) é `rust/access-invalid-pointer` em
+`cyclonedds/src/sample.rs:125`, criado em 2026-11-23, sobre o deref de
+`Loan::iter_native()` (`&*(self.samples[i] as *const T::Native)`). Está em
+triagem — ver §6.
 
 Os 31 dismissed são #129–#133 (código de produção: `builtin.rs`,
 `sample.rs`, `serde_sample.rs`, `writer.rs`, `topic.rs`) e #151–#176
@@ -49,7 +61,38 @@ Os 31 dismissed são #129–#133 (código de produção: `builtin.rs`,
 os mesmos arquivos de produção). A auditoria re-verificou cada local de
 produção no código atual — resultado em F-01/F-07.
 
-### 2.3 PRs abertos (10, todos Dependabot) — veredito por PR
+### 2.3 PRs abertos (9) — veredito por PR (sessão de 2026-12-05)
+
+Os 9 PRs abertos passam em todos os contextos obrigatórios de `main`.
+Proteção de branch: `strict: true` (branch precisa estar atualizada),
+18 contextos obrigatórios, **sem** revisão obrigatória.
+
+| PR | Bump | Arquivos | Checks | Veredito |
+|---|---|---|---|---|
+| [#90](https://github.com/mzet97/cyclonedds-rust/pull/90) | `codeql-action` init+analyze 4.39.0 (par) | `codeql.yml` | verdes, CLEAN | **Mergeável agora.** `init` e `analyze` no mesmo SHA (`6f2ac81`), como exige a regra do AGENTS.md. Fecha o ciclo de #71/#73. |
+| [#74](https://github.com/mzet97/cyclonedds-rust/pull/74) | grupo `actions` (2 updates) | 7 workflows | verdes, CLEAN | **Mergeável agora.** `Swatinem/rust-cache` → `d1527c8`, `taiki-e/install-action` → `1e29709`; SHAs pinados, nenhum downgrade. |
+| [#72](https://github.com/mzet97/cyclonedds-rust/pull/72) | `aquasecurity/trivy-action` | `release.yml` | verdes, CLEAN | **Mergeável agora.** SHA pinado (`6abccf3`); scan de vulnerabilidade da imagem. |
+| [#70](https://github.com/mzet97/cyclonedds-rust/pull/70) | `anchore/sbom-action/download-syft` 0.24.2 → 0.24.3 | `release.yml` | verdes, CLEAN | **Mergeável agora.** Patch; SHA pinado (`66cbf4b`). |
+| [#80](https://github.com/mzet97/cyclonedds-rust/pull/80) | `anyhow` 1.0.104 → 1.0.105 | `Cargo.lock` | verdes, CLEAN | **Mergeável agora.** Patch; diff de um único pacote. |
+| [#78](https://github.com/mzet97/cyclonedds-rust/pull/78) | grupo `serde`: `postcard` 1.1.3 → 1.2.0, `serde_json` 1.0.151 → 1.0.154 | `Cargo.lock` | verdes, CLEAN | **Mergeável, com atenção.** `postcard` é bump **minor**, não patch — conferir changelog e MSRV antes de mergear (usado por `cyclonedds-proto`/WASM). |
+| [#76](https://github.com/mzet97/cyclonedds-rust/pull/76) | `ctrlc` 3.5.2 → 3.5.3 | `Cargo.lock` | verdes, CLEAN | **Mergeável agora.** Patch. |
+| [#75](https://github.com/mzet97/cyclonedds-rust/pull/75) | `syn` 3.0.6 → 3.0.10 | `Cargo.lock` | verdes, CLEAN | **Mergeável agora.** Patch; `cyclonedds-derive` usa syn 3. |
+| [#79](https://github.com/mzet97/cyclonedds-rust/pull/79) | `clap` 4.6.7 → 4.6.10 (`clap`, `clap_builder` 4.6.10; `clap_derive`, `clap_lex` 4.6.9) | `Cargo.lock` | verdes, CLEAN | **Mergeável agora.** Estava `BLOCKED` apenas por check obrigatório *cancelado* (não falho): "Unsafe inventory and SAFETY policy" no run `47238666124`, job `144724207993`; reexecutado em 2026-12-05 (job `145581693259`) e passou. **Atenção:** o diff também traz `syn` 3.0.6 → 3.0.10, sobrepondo o #75. |
+
+#### Ordem de merge recomendada
+
+`strict: true` exige branch atualizada e cinco PRs tocam `Cargo.lock`:
+
+1. **#90** (par CodeQL) — fecha o ciclo de #71/#73.
+2. **#74** → **#72** → **#70** (actions; não se sobrepõem a `codeql.yml`).
+3. **Cargo.lock, um por vez**, com rebase do Dependabot e CI completo entre
+   merges: **#80** → **#78** → **#76** → **#75** → **#79**.
+
+Sobre #75 e #79: os dois alteram `syn` 3.0.6 → 3.0.10. Mergear **#75 primeiro**
+deixa o #79 com diff só de `clap` depois do rebase; mergear #79 primeiro torna o
+#75 redundante e o Dependabot deve fechá-lo como superseded.
+
+### 2.4 PRs abertos na sessão anterior (histórico, 2026-10-17) — veredito por PR
 
 | PR | Bump | Checks | Veredito |
 |---|---|---|---|
@@ -68,6 +111,14 @@ PRs Dependabot fechados sem merge (#1–#24, #49–#52, #54 etc.) são, em
 sua maioria, bumps superseded por versões mais novas já mergeadas —
 padrão normal, sem ação. Os releases #25–#28, #47 e chores #39/#41 já
 estão em `main`.
+
+Desde a sessão anterior (2026-12-05): #71 (`codeql-action/analyze` 4.39.0) e
+#73 (`codeql-action/init` 4.39.0) foram fechados sem merge como superseded pelo
+par #90, exatamente como a regra do AGENTS.md determina. #81
+(`derive-optional-string`) foi fechado como superseded por #88, que foi mergeado
+empilhado sobre #87. Mergeados desde então: #82–#88 (derive: composto opcional,
+bitmask, tokenizer, multifile IDL, field metadata, e o fix de double free no
+`WriteLoan`) e #63 (guards de `clone_out` + allow escopado do lint de bindings).
 
 ## 3. Achados da auditoria de código
 
@@ -228,7 +279,7 @@ editada. Ações pendentes no GitHub, fora do working tree: fechar
 | `cargo audit` | 0 vulnerabilidades; 1 warning unmaintained (F-06) |
 | `cargo clippy -p cyclonedds-rust-sys --all-targets --all-features -- -D warnings` (toolchain local 1.95) | verde antes e depois (lint do F-02 não existe neste toolchain — limitação declarada) |
 | Logs de CI lidos na íntegra (failed jobs) | PRs #48, #57, #59, #61, #62 — causa raiz identificada em cada um |
-| Code Scanning / Dependabot via API | 0 abertos em ambos; 176 alertas CodeQL classificados |
+| Code Scanning / Dependabot via API | 0 abertos em ambos; 176 alertas CodeQL classificados *(2026-12-05: 1 alerta aberto, ver §6)* |
 | Suite focada pós-correção + clippy do workspace | ver §5.1 (executado ao final da sessão) |
 
 ### 5.1 Resultado pós-correção (saída real, nesta sessão)
@@ -243,3 +294,11 @@ editada. Ações pendentes no GitHub, fora do working tree: fechar
 | `cargo fmt --all -- --check` | **ok** — sem diffs após `rustfmt` nos arquivos tocados |
 | `bash scripts/ci/check-unsafe-contracts.sh` (local) | **não verde localmente, por motivo ambiental**: o script usa `git ls-files` (o teste novo ainda não está commitado) e a ordenação `sort -k2` difere da baseline neste host. A linha do inventário foi atualizada manualmente na posição alfabética; a confirmação é o job "Unsafe inventory and SAFETY policy" no CI após o commit. |
 | Clippy do workspace inteiro / suite completa | **não executados**: proporcionais ao CI, não à sessão; os gates equivalentes (`clippy`, `linux`, ASan, Miri) rodam por PR. Declarado aqui em vez de prometido. |
+
+## 6. Itens abertos (2026-12-05)
+
+| Item | Estado | Próximo passo |
+|---|---|---|
+| Alerta CodeQL `rust/access-invalid-pointer` em `cyclonedds/src/sample.rs:125` | aberto (criado 2026-11-23) | Decidir entre corrigir e dispensar com justificativa verificada no código atual. O deref é o de `Loan::iter_native()` (`&*(self.samples[i] as *const T::Native)`), precedido por um `filter` que descarta `samples[i].is_null()` e `!infos[i].valid_data`; falta verificar o que o alerta aponta como "ponteiro possivelmente inválido" (alinhamento para `T::Native`, validade da loan). O AGENTS.md exige verificar dismissals no código atual antes de confiar neles. |
+| Issue [#89](https://github.com/mzet97/cyclonedds-rust/issues/89) — `Option<DdsString>` ainda usa `OPT|EXT` | aberta | Espelhar o tratamento de `Option<String>`: emitir `OP_ADR \| OP_FLAG_OPT \| TYPE_STR` (sem `EXT`), campo nativo inline `DdsString` (null = `None`), `write_to_native` clonando o `DdsString` do usuário, `clone_out` com `is_null()` → `None`. Testes de round-trip `Some`/`None` falhando antes da correção. |
+| `postcard` 1.1.3 → 1.2.0 no PR #78 | pendente de decisão | Bump minor em dependência usada por `cyclonedds-proto`/WASM; conferir changelog e MSRV antes do merge. |

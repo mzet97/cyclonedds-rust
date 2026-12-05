@@ -11,11 +11,16 @@ struct ConfigMsg {
 
 fn bench_reliability_modes(c: &mut Criterion) {
     let participant = DomainParticipant::new(98).unwrap();
-    let topic_name = format!("config_compare_{}", std::process::id());
+    // Two topics with the SAME name and different QoS are rejected by DDS
+    // ("inconsistent policy", `DDS_RETCODE_INCONSISTENT_POLICY`): the bench
+    // panicked on the second `create_topic_with_qos`. Distinct names keep the
+    // best-effort vs reliable comparison intact.
+    let topic_name_be = format!("config_compare_be_{}", std::process::id());
+    let topic_name_rel = format!("config_compare_rel_{}", std::process::id());
 
     let topic_be = participant
         .create_topic_with_qos::<ConfigMsg>(
-            &topic_name,
+            &topic_name_be,
             &QosBuilder::new()
                 .reliability(Reliability::BestEffort, 0)
                 .build()
@@ -25,7 +30,7 @@ fn bench_reliability_modes(c: &mut Criterion) {
 
     let topic_rel = participant
         .create_topic_with_qos::<ConfigMsg>(
-            &topic_name,
+            &topic_name_rel,
             &QosBuilder::new()
                 .reliability(Reliability::Reliable, 10_000_000_000)
                 .build()

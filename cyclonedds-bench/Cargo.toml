@@ -47,3 +47,8 @@ harness = false
 [[bench]]
 name = "async_read"
 harness = false
+
+# Regression gate: Rust <-> native conversion, no network, deterministic.
+[[bench]]
+name = "conversions"
+harness = false
