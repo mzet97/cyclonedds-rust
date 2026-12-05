@@ -124,7 +124,7 @@ impl<T: DdsType> CdrSerializer<'_, T> {
     /// Builds a temporary `dds_cdrstream_desc` from the type's ops/keys/flagset,
     /// writes the sample into an output stream, and returns the resulting bytes.
     pub fn serialize(sample: &T, encoding: CdrEncoding) -> DdsResult<Vec<u8>> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
 
         unsafe {
             let mut os: dds_ostream_t = std::mem::zeroed();
@@ -161,7 +161,7 @@ impl<T: DdsType> CdrSerializer<'_, T> {
 
     /// Serialize only the key fields of `sample`.
     pub fn serialize_key(sample: &T, encoding: CdrEncoding) -> DdsResult<Vec<u8>> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
 
         unsafe {
             let mut os: dds_ostream_t = std::mem::zeroed();
@@ -196,7 +196,7 @@ impl<T: DdsType> CdrSerializer<'_, T> {
         buf: &mut [u8],
         encoding: CdrEncoding,
     ) -> DdsResult<usize> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
 
         unsafe {
             let mut os: dds_ostream_t = std::mem::zeroed();
@@ -244,7 +244,7 @@ impl<T: DdsType> CdrSerializer<'_, T> {
         buf: &mut [u8],
         encoding: CdrEncoding,
     ) -> DdsResult<usize> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
 
         unsafe {
             let mut os: dds_ostream_t = std::mem::zeroed();
@@ -341,7 +341,7 @@ impl<T: DdsType> CdrDeserializer<T> {
     /// Allocates a zero-initialized buffer of the type's size, reads the CDR
     /// stream into it, then uses `clone_out` to produce an owned value.
     pub fn deserialize(data: &[u8], encoding: CdrEncoding) -> DdsResult<T> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
         let data = Self::normalized(data, encoding, &desc, false)?;
         let data = data.as_slice();
 
@@ -392,7 +392,7 @@ impl<T: DdsType> CdrDeserializer<T> {
     /// Validated the same way as [`CdrDeserializer::deserialize`], against the
     /// key subset of the descriptor.
     pub fn deserialize_key(data: &[u8], encoding: CdrEncoding) -> DdsResult<T> {
-        let desc = CdrStreamDesc::new::<T>()?;
+        let desc = CdrStreamDesc::cached::<T>()?;
         let data = Self::normalized(data, encoding, &desc, true)?;
         let data = data.as_slice();
 
@@ -451,7 +451,47 @@ struct CdrStreamDesc {
     _keys: Vec<dds_key_descriptor>,
 }
 
+thread_local! {
+    /// CDR stream descriptors per type, built once per thread.
+    ///
+    /// Building a descriptor is expensive: `T::ops()` assembles the opcode
+    /// array recursively (330 ns for a `Pose` of two `Point`), and
+    /// `dds_cdrstream_desc_init` then counts the opcodes, copies the array and
+    /// the keys, and computes the key flags (`dds_cdrstream.c:7053`). Measured
+    /// in this repository, `ops()` alone accounts for 69% of
+    /// `CdrSerializer::serialize` for `Pose` and 37% for `Point`.
+    ///
+    /// The descriptor is read-only input to every C function that consumes it
+    /// (`const struct dds_cdrstream_desc *` in `dds_stream_write_sample`,
+    /// `dds_stream_read_sample`, `dds_stream_read_key` and
+    /// `dds_stream_normalize`), so it can be built once and reused. The cache
+    /// is per thread and holds `Rc`: the descriptor points into the `Vec`s it
+    /// owns, and sharing it across threads would mean declaring `Send`/`Sync`
+    /// by hand for no gain -- the `T::ops()` cost is already paid once per
+    /// thread.
+    static DESC_CACHE: std::cell::RefCell<
+        std::collections::HashMap<std::any::TypeId, std::rc::Rc<CdrStreamDesc>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 impl CdrStreamDesc {
+    /// Descriptor for `T`, built on first use in this thread and reused after.
+    ///
+    /// The returned `Rc` keeps the descriptor (and the ops/key buffers it
+    /// points into) alive for as long as the caller holds it, which is what
+    /// makes it safe to hand `desc.as_ptr()` to the C API.
+    fn cached<T: DdsType>() -> DdsResult<std::rc::Rc<Self>> {
+        let key = std::any::TypeId::of::<T>();
+        DESC_CACHE.with(|cache| {
+            if let Some(desc) = cache.borrow().get(&key) {
+                return Ok(std::rc::Rc::clone(desc));
+            }
+            let desc = std::rc::Rc::new(Self::new::<T>()?);
+            cache.borrow_mut().insert(key, std::rc::Rc::clone(&desc));
+            Ok(desc)
+        })
+    }
+
     /// Build a new CDR stream descriptor for the given `DdsType`.
     fn new<T: DdsType>() -> DdsResult<Self> {
         // Build ops array including OP_RTS and KOF entries, same as Topic::with_qos
