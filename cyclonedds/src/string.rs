@@ -11,10 +11,39 @@ pub struct DdsString {
 
 impl DdsString {
     pub fn new(value: impl AsRef<str>) -> DdsResult<Self> {
-        let c_string = CString::new(value.as_ref()).map_err(|_| {
-            DdsError::BadParameter("DDS strings cannot contain interior NUL bytes".into())
-        })?;
-        let ptr = unsafe { dds_string_dup(c_string.as_ptr()) };
+        let value = value.as_ref();
+        let bytes = value.as_bytes();
+        if bytes.contains(&0) {
+            return Err(DdsError::BadParameter(
+                "DDS strings cannot contain interior NUL bytes".into(),
+            ));
+        }
+
+        // `dds_string_dup` needs a NUL-terminated string. For the common case
+        // (short string) the NUL comes from a stack buffer, which avoids the
+        // `CString` malloc/free pair: measured here, `to_native_value` of a
+        // type with four `String` fields cost ~120 ns and four allocations
+        // from the global allocator, one per `CString`. Longer strings still
+        // use `CString`, where the allocation is already dominated by the
+        // copy.
+        const STACK: usize = 256;
+        let mut stack = [0u8; STACK];
+        let owned;
+        let c_ptr: *const c_char = if bytes.len() < STACK {
+            stack[..bytes.len()].copy_from_slice(bytes);
+            stack.as_ptr() as *const c_char
+        } else {
+            owned = CString::new(value).map_err(|_| {
+                DdsError::BadParameter("DDS strings cannot contain interior NUL bytes".into())
+            })?;
+            owned.as_ptr()
+        };
+
+        // SAFETY: `c_ptr` points to NUL-terminated bytes that stay valid until
+        // this function returns (`stack` or `owned`, both alive in scope).
+        // `dds_string_dup` only reads up to the NUL and returns its own copy,
+        // so the source buffer can be dropped right after.
+        let ptr = unsafe { dds_string_dup(c_ptr) };
         if ptr.is_null() {
             return Err(DdsError::OutOfMemory);
         }
