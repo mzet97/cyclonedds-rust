@@ -253,6 +253,12 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     "optional keyed fields are not supported yet",
                 ));
             }
+            if matches!(inner_ty, Type::Array(_)) {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "Option<[T; N]> is not supported by DdsTypeDerive; wrap the array in a struct or use Vec<T>",
+                ));
+            }
             let ops_inner_ty = if option_boxed_composite {
                 option_boxed_inner.clone().unwrap()
             } else {
@@ -271,7 +277,7 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     __ops.push(<#inner_ty as cyclonedds::DdsEnumType>::max_discriminant());
                 });
                 quote! { 3u32 }
-            } else if is_direct_string(&inner_ty) {
+            } else if is_direct_string(&inner_ty) || is_dds_string_type(&inner_ty) {
                 // An optional unbounded string is stored inline as a `char*` with a null
                 // pointer meaning "absent"; `idlc` emits OPT without EXT for this case.
                 main_ops_parts.push(quote! {
@@ -593,7 +599,9 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #field_name: ::std::clone::Clone::clone(&__raw.#field_name),
         });
         if let Some(inner_ty) = option_inner.as_ref() {
+            let is_opt_dds_str = is_dds_string_type(inner_ty);
             let clone_inline = !is_direct_string(inner_ty)
+                && !is_opt_dds_str
                 && (is_enum || field_typecode_from_type(inner_ty)?.is_some());
             if is_direct_string(inner_ty) {
                 // Optional unbounded string: inline `DdsString` (`char*`), null = absent.
@@ -601,6 +609,15 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 native_init_fields.push(quote! {
                     #field_name: match &self.#field_name {
                         Some(value) => cyclonedds::DdsString::new(value)?,
+                        None => cyclonedds::DdsString::null(),
+                    },
+                });
+            } else if is_opt_dds_str {
+                // Optional `DdsString`: inline `DdsString` (`char*`), null = absent.
+                native_fields.push(quote! { pub #field_name: cyclonedds::DdsString, });
+                native_init_fields.push(quote! {
+                    #field_name: match &self.#field_name {
+                        Some(value) => value.clone(),
                         None => cyclonedds::DdsString::null(),
                     },
                 });
@@ -645,12 +662,22 @@ fn derive_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         Some(__raw.#field_name.to_string_lossy())
                     },
                 }
+            } else if is_opt_dds_str {
+                quote! {
+                    #field_name: if __raw.#field_name.is_null() {
+                        None
+                    } else {
+                        Some(::std::clone::Clone::clone(&__raw.#field_name))
+                    },
+                }
             } else if clone_inline {
                 quote! {
                     #field_name: if __raw.#field_name.is_null() {
                         None
                     } else {
-                        Some(::std::ptr::read(__raw.#field_name as *const #inner_ty))
+                        Some(::std::clone::Clone::clone(
+                            &*(__raw.#field_name as *const #inner_ty),
+                        ))
                     },
                 }
             } else if option_boxed_composite {
@@ -1164,7 +1191,7 @@ fn derive_enum_impl(input: &DeriveInput) -> syn::Result<TokenStream2> {
 fn discriminant_info(ty: &Type) -> Option<(TokenStream2, u32)> {
     let s = type_to_string(ty);
     match s.as_str() {
-        "bool" => Some((quote! { cyclonedds::TYPE_1BY }, 1)),
+        "bool" => Some((quote! { cyclonedds::TYPE_BLN }, 1)),
         "u8" => Some((quote! { cyclonedds::TYPE_1BY }, 1)),
         "i8" => Some((quote! { cyclonedds::TYPE_1BY | cyclonedds::OP_FLAG_SGN }, 1)),
         "u16" => Some((quote! { cyclonedds::TYPE_2BY }, 2)),
@@ -1190,7 +1217,8 @@ fn discriminant_info(ty: &Type) -> Option<(TokenStream2, u32)> {
 fn discriminant_subtype(ty: &Type) -> Option<TokenStream2> {
     let s = type_to_string(ty);
     match s.as_str() {
-        "bool" | "u8" => Some(quote! { cyclonedds::SUBTYPE_1BY }),
+        "bool" => Some(quote! { cyclonedds::SUBTYPE_BLN }),
+        "u8" => Some(quote! { cyclonedds::SUBTYPE_1BY }),
         "i8" => Some(quote! { cyclonedds::SUBTYPE_1BY | cyclonedds::OP_FLAG_SGN }),
         "u16" => Some(quote! { cyclonedds::SUBTYPE_2BY }),
         "i16" => Some(quote! { cyclonedds::SUBTYPE_2BY | cyclonedds::OP_FLAG_SGN }),
@@ -1215,7 +1243,7 @@ fn case_member_typecode(ty: &Type) -> Option<TokenStream2> {
         "u64" => Some(quote! { cyclonedds::TYPE_8BY }),
         "f32" => Some(quote! { cyclonedds::TYPE_4BY | cyclonedds::OP_FLAG_FP }),
         "f64" => Some(quote! { cyclonedds::TYPE_8BY | cyclonedds::OP_FLAG_FP }),
-        "bool" => Some(quote! { cyclonedds::TYPE_1BY }),
+        "bool" => Some(quote! { cyclonedds::TYPE_BLN }),
         _ => None,
     }
 }
@@ -1942,7 +1970,7 @@ fn field_typecode(field: &Field) -> syn::Result<Option<(TokenStream2, u32)>> {
             quote! { cyclonedds::TYPE_8BY | cyclonedds::OP_FLAG_FP },
             2,
         ))),
-        "bool" => Ok(Some((quote! { cyclonedds::TYPE_1BY }, 2))),
+        "bool" => Ok(Some((quote! { cyclonedds::TYPE_BLN }, 2))),
         "DdsString" => Ok(Some((quote! { cyclonedds::TYPE_STR }, 2))),
         "cyclonedds::DdsString" => Ok(Some((quote! { cyclonedds::TYPE_STR }, 2))),
         s if s.starts_with("[u8;") || s.starts_with("[ i8 ;") => {
@@ -2053,7 +2081,7 @@ fn sequence_typecode(ty: &Type) -> syn::Result<Option<TokenStream2>> {
         "u64" => quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_8BY },
         "f32" => quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_4BY | cyclonedds::OP_FLAG_FP },
         "f64" => quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_8BY | cyclonedds::OP_FLAG_FP },
-        "bool" => quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_1BY },
+        "bool" => quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_BLN },
         "DdsString" | "cyclonedds::DdsString" => {
             quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_STR }
         }
@@ -2120,7 +2148,7 @@ fn bounded_sequence_typecode(ty: &Type) -> syn::Result<Option<(TokenStream2, Tok
         "u64" => quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_8BY },
         "f32" => quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_4BY | cyclonedds::OP_FLAG_FP },
         "f64" => quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_8BY | cyclonedds::OP_FLAG_FP },
-        "bool" => quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_1BY },
+        "bool" => quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_BLN },
         "DdsString" | "cyclonedds::DdsString" => {
             quote! { cyclonedds::TYPE_BSQ | cyclonedds::SUBTYPE_STR }
         }
@@ -2255,7 +2283,7 @@ fn primitive_or_string_array_info(ty: &Type) -> syn::Result<Option<PrimitiveArra
                     3u32,
                 ),
                 "bool" => (
-                    quote! { cyclonedds::TYPE_ARR | cyclonedds::SUBTYPE_1BY },
+                    quote! { cyclonedds::TYPE_ARR | cyclonedds::SUBTYPE_BLN },
                     multiplier,
                     Vec::new(),
                     3u32,
@@ -2515,6 +2543,13 @@ fn is_direct_string(ty: &Type) -> bool {
     )
 }
 
+fn is_dds_string_type(ty: &Type) -> bool {
+    matches!(
+        type_to_string(ty).as_str(),
+        "DdsString" | "cyclonedds::DdsString"
+    )
+}
+
 fn direct_vec_info(ty: &Type) -> syn::Result<Option<DirectVecInfo>> {
     let Type::Path(TypePath { path, .. }) = ty else {
         return Ok(None);
@@ -2588,7 +2623,7 @@ fn direct_vec_info(ty: &Type) -> syn::Result<Option<DirectVecInfo>> {
             quote! { cyclonedds::DdsSequence<f64> },
         ),
         "bool" => (
-            quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_1BY },
+            quote! { cyclonedds::TYPE_SEQ | cyclonedds::SUBTYPE_BLN },
             2u32,
             quote! { cyclonedds::DdsSequence<bool> },
         ),

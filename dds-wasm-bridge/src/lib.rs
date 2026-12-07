@@ -506,11 +506,20 @@ impl WasmBridge {
 }
 
 /// Send one versioned control reply on this connection.
-fn send_control(sock: &mut TcpStream, ctrl: &Control) {
+fn send_control(write_sock: &Mutex<TcpStream>, ctrl: &Control) {
     let json = ctrl
         .to_json()
         .unwrap_or_else(|_| r#"{"proto":0,"kind":"error","code":"internal","detail":"?"}"#.into());
-    let _ = write_packet(sock, json.as_bytes());
+    if let Ok(mut guard) = write_sock.lock() {
+        let _ = write_packet(&mut guard, json.as_bytes());
+    }
+}
+
+/// Write a pre-framed packet on the connection's serialized write handle.
+fn write_raw_packet(write_sock: &Mutex<TcpStream>, pkt: &[u8]) {
+    if let Ok(mut guard) = write_sock.lock() {
+        let _ = guard.write_all(pkt);
+    }
 }
 
 /// Per-connection dispatcher action after one `{`-prefixed packet.
@@ -525,7 +534,7 @@ enum ConnAction {
 /// reply, never a teardown (except `bye`, which is a clean close).
 #[allow(clippy::too_many_arguments)]
 fn handle_json_packet(
-    sock: &mut TcpStream,
+    write_sock: &Mutex<TcpStream>,
     payload: &[u8],
     served: &HashSet<String>,
     legacy_json: bool,
@@ -547,20 +556,20 @@ fn handle_json_packet(
                 Err(e) => {
                     stats.errors_out.fetch_add(1, Ordering::Relaxed);
                     let pkt = error_packet("invalid_frame", &e.to_string());
-                    let _ = sock.write_all(&pkt);
+                    write_raw_packet(write_sock, &pkt);
                     return ConnAction::Keep;
                 }
             };
             if let Err(e) = ctrl.check_version() {
                 stats.errors_out.fetch_add(1, Ordering::Relaxed);
                 let pkt = error_packet("unsupported_proto", &e.to_string());
-                let _ = sock.write_all(&pkt);
+                write_raw_packet(write_sock, &pkt);
                 return ConnAction::Keep;
             }
             match ctrl {
                 Control::Hello { .. } => {
                     send_control(
-                        sock,
+                        write_sock,
                         &Control::Ack {
                             proto: PROTO_VERSION,
                             seq: 0,
@@ -576,18 +585,18 @@ fn handle_json_packet(
                             "unknown_topic",
                             &format!("no such topic (serving {})", served.len()),
                         );
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(write_sock, &pkt);
                     } else if let Err(e) = check_qos(&qos) {
                         // QoS incompatível falha alto: audível, tipado.
                         stats.errors_out.fetch_add(1, Ordering::Relaxed);
                         let pkt = error_packet("unsupported_qos", &e.to_string());
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(write_sock, &pkt);
                     } else {
                         if let Some(slot) = registry.lock().expect("registry").get(&id) {
                             slot.subs.lock().expect("subs").insert(topic);
                         }
                         send_control(
-                            sock,
+                            write_sock,
                             &Control::Ack {
                                 proto: PROTO_VERSION,
                                 seq,
@@ -602,13 +611,13 @@ fn handle_json_packet(
                             "unknown_topic",
                             &format!("no such topic (serving {})", served.len()),
                         );
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(write_sock, &pkt);
                     } else {
                         if let Some(slot) = registry.lock().expect("registry").get(&id) {
                             slot.subs.lock().expect("subs").insert(topic);
                         }
                         send_control(
-                            sock,
+                            write_sock,
                             &Control::Ack {
                                 proto: PROTO_VERSION,
                                 seq,
@@ -621,7 +630,7 @@ fn handle_json_packet(
                         slot.subs.lock().expect("subs").remove(&topic);
                     }
                     send_control(
-                        sock,
+                        write_sock,
                         &Control::Ack {
                             proto: PROTO_VERSION,
                             seq,
@@ -641,7 +650,7 @@ fn handle_json_packet(
             "legacy_json_disabled",
             "JSON data plane requires explicit compat mode",
         );
-        let _ = sock.write_all(&pkt);
+        write_raw_packet(write_sock, &pkt);
         return ConnAction::Keep;
     }
     let text = match std::str::from_utf8(payload) {
@@ -649,7 +658,7 @@ fn handle_json_packet(
         Err(_) => {
             stats.errors_out.fetch_add(1, Ordering::Relaxed);
             let pkt = error_packet("invalid_frame", "legacy payload not utf-8");
-            let _ = sock.write_all(&pkt);
+            write_raw_packet(write_sock, &pkt);
             return ConnAction::Keep;
         }
     };
@@ -665,13 +674,13 @@ fn handle_json_packet(
                     Err(e) => {
                         stats.errors_out.fetch_add(1, Ordering::Relaxed);
                         let pkt = error_packet("serialization", &format!("native convert: {e}"));
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(write_sock, &pkt);
                     }
                 },
                 Err(e) => {
                     stats.errors_out.fetch_add(1, Ordering::Relaxed);
                     let pkt = error_packet("serialization", &format!("bad json: {e}"));
-                    let _ = sock.write_all(&pkt);
+                    write_raw_packet(write_sock, &pkt);
                 }
             }
         }
@@ -681,7 +690,7 @@ fn handle_json_packet(
                 "unknown_topic",
                 &format!("no such topic (serving {} topics)", served.len()),
             );
-            let _ = sock.write_all(&pkt);
+            write_raw_packet(write_sock, &pkt);
         }
     }
     ConnAction::Keep
@@ -736,25 +745,38 @@ fn serve_conn(
         },
     );
 
-    // Pump: bounded queue -> socket (owns a clone; the reader loop owns the
-    // original for reads + control replies).
-    match sock.try_clone() {
-        Ok(pump_sock) => {
-            let registry = registry.clone();
-            std::thread::Builder::new()
-                .name("dds-wasm-bridge-pump".into())
-                .spawn(move || {
-                    let mut out = pump_sock;
-                    while let Ok(bytes) = qrx.recv() {
-                        if write_packet(&mut out, &bytes).is_err() {
-                            break;
-                        }
-                    }
-                    registry.lock().expect("registry").remove(&id);
-                })
-                .expect("pump thread");
-        }
+    // Shared write handle serialized across pump and reader threads so
+    // length-prefixed frames and control replies can never interleave on the
+    // TCP byte stream.
+    let write_sock = match sock.try_clone() {
+        Ok(s) => Arc::new(Mutex::new(s)),
         Err(_) => {
+            registry.lock().expect("registry").remove(&id);
+            conns.lock().expect("conns").remove(&id);
+            return;
+        }
+    };
+
+    // Pump: bounded queue -> socket (serialized through `write_sock`).
+    {
+        let pump_write = write_sock.clone();
+        let pump_registry = registry.clone();
+        if std::thread::Builder::new()
+            .name("dds-wasm-bridge-pump".into())
+            .spawn(move || {
+                while let Ok(bytes) = qrx.recv() {
+                    let ok = match pump_write.lock() {
+                        Ok(mut out) => write_packet(&mut out, &bytes).is_ok(),
+                        Err(_) => false,
+                    };
+                    if !ok {
+                        break;
+                    }
+                }
+                pump_registry.lock().expect("registry").remove(&id);
+            })
+            .is_err()
+        {
             registry.lock().expect("registry").remove(&id);
             conns.lock().expect("conns").remove(&id);
             return;
@@ -762,8 +784,9 @@ fn serve_conn(
     }
 
     let stats = stats.clone();
-    let conns = conns.clone();
-    std::thread::Builder::new()
+    let conns_cleanup = conns.clone();
+    let registry_cleanup = registry.clone();
+    if std::thread::Builder::new()
         .name("dds-wasm-bridge-conn".into())
         .spawn(move || {
             let mut sock = sock;
@@ -777,7 +800,7 @@ fn serve_conn(
                 stats.frames_in.fetch_add(1, Ordering::Relaxed);
                 if payload.first() == Some(&b'{') {
                     match handle_json_packet(
-                        &mut sock,
+                        &write_sock,
                         &payload,
                         &served,
                         legacy_json,
@@ -801,7 +824,7 @@ fn serve_conn(
                             _ => "invalid_frame",
                         };
                         let pkt = error_packet(code, &e.to_string());
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(&write_sock, &pkt);
                         continue;
                     }
                 };
@@ -811,7 +834,7 @@ fn serve_conn(
                         "unsupported_flags",
                         "echo data plane requires CDR-LE frames",
                     );
-                    let _ = sock.write_all(&pkt);
+                    write_raw_packet(&write_sock, &pkt);
                     continue;
                 }
                 if !served.contains(&frame.topic) {
@@ -820,7 +843,7 @@ fn serve_conn(
                         "unknown_topic",
                         &format!("no such topic (serving {} topics)", served.len()),
                     );
-                    let _ = sock.write_all(&pkt);
+                    write_raw_packet(&write_sock, &pkt);
                     continue;
                 }
                 match last_seq.get(&frame.topic) {
@@ -841,22 +864,26 @@ fn serve_conn(
                             stats.errors_out.fetch_add(1, Ordering::Relaxed);
                             let pkt =
                                 error_packet("serialization", &format!("native convert: {e}"));
-                            let _ = sock.write_all(&pkt);
+                            write_raw_packet(&write_sock, &pkt);
                         }
                     },
                     Err(e) => {
                         stats.errors_out.fetch_add(1, Ordering::Relaxed);
                         let pkt = error_packet("serialization", &e.to_string());
-                        let _ = sock.write_all(&pkt);
+                        write_raw_packet(&write_sock, &pkt);
                     }
                 }
             }
             // Unregister: drops the queue sender, so the pump loop exits.
             // No leaked thread, no leaked socket half.
             registry.lock().expect("registry").remove(&id);
-            conns.lock().expect("conns").remove(&id);
+            conns_cleanup.lock().expect("conns").remove(&id);
         })
-        .expect("conn thread");
+        .is_err()
+    {
+        registry_cleanup.lock().expect("registry").remove(&id);
+        conns.lock().expect("conns").remove(&id);
+    }
 }
 
 impl Drop for WasmBridge {

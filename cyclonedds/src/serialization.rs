@@ -148,7 +148,9 @@ impl<T: DdsType> CdrSerializer<'_, T> {
             let bytes = if ok {
                 let len = os.m_index as usize;
                 let mut buf = vec![0u8; len];
-                std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+                if len > 0 && !os.m_buffer.is_null() {
+                    std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+                }
                 Ok(buf)
             } else {
                 Err(DdsError::Unsupported("CDR serialization failed".into()))
@@ -179,7 +181,9 @@ impl<T: DdsType> CdrSerializer<'_, T> {
 
             let len = os.m_index as usize;
             let mut buf = vec![0u8; len];
-            std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            if len > 0 && !os.m_buffer.is_null() {
+                std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            }
 
             dds_ostream_fini(&mut os, &dds_cdrstream_default_allocator);
             Ok(buf)
@@ -232,7 +236,9 @@ impl<T: DdsType> CdrSerializer<'_, T> {
                 )));
             }
 
-            std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            if len > 0 && !os.m_buffer.is_null() {
+                std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            }
             dds_ostream_fini(&mut os, &dds_cdrstream_default_allocator);
             Ok(len)
         }
@@ -270,7 +276,9 @@ impl<T: DdsType> CdrSerializer<'_, T> {
                 )));
             }
 
-            std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            if len > 0 && !os.m_buffer.is_null() {
+                std::ptr::copy_nonoverlapping(os.m_buffer, buf.as_mut_ptr(), len);
+            }
             dds_ostream_fini(&mut os, &dds_cdrstream_default_allocator);
             Ok(len)
         }
@@ -355,11 +363,18 @@ impl<T: DdsType> CdrDeserializer<T> {
             );
 
             let size = T::descriptor_size() as usize;
+            if size == 0 {
+                dds_istream_fini(&mut is);
+                return Err(DdsError::BadParameter(
+                    "zero-sized DDS type cannot be deserialized".into(),
+                ));
+            }
             let align = std::cmp::max(T::descriptor_align() as usize, 1);
             let layout = std::alloc::Layout::from_size_align(size, align)
                 .map_err(|_| DdsError::BadParameter("invalid type layout".into()))?;
             let buf = std::alloc::alloc_zeroed(layout);
             if buf.is_null() {
+                dds_istream_fini(&mut is);
                 return Err(DdsError::OutOfMemory);
             }
 
@@ -406,11 +421,18 @@ impl<T: DdsType> CdrDeserializer<T> {
             );
 
             let size = T::descriptor_size() as usize;
+            if size == 0 {
+                dds_istream_fini(&mut is);
+                return Err(DdsError::BadParameter(
+                    "zero-sized DDS type cannot be deserialized".into(),
+                ));
+            }
             let align = std::cmp::max(T::descriptor_align() as usize, 1);
             let layout = std::alloc::Layout::from_size_align(size, align)
                 .map_err(|_| DdsError::BadParameter("invalid type layout".into()))?;
             let buf = std::alloc::alloc_zeroed(layout);
             if buf.is_null() {
+                dds_istream_fini(&mut is);
                 return Err(DdsError::OutOfMemory);
             }
 
@@ -503,8 +525,12 @@ impl CdrStreamDesc {
         let key_defs = T::keys();
         let key_names: Vec<std::ffi::CString> = key_defs
             .iter()
-            .map(|k| std::ffi::CString::new(k.name.as_str()).unwrap())
-            .collect();
+            .map(|k| {
+                std::ffi::CString::new(k.name.as_str()).map_err(|_| {
+                    DdsError::BadParameter("key field name contains interior null byte".into())
+                })
+            })
+            .collect::<DdsResult<Vec<_>>>()?;
         let mut keys: Vec<dds_key_descriptor> = Vec::with_capacity(key_defs.len());
         for (i, kd) in key_defs.iter().enumerate() {
             let offset = ops.len() as u32;
@@ -524,13 +550,14 @@ impl CdrStreamDesc {
 
         unsafe {
             let mut desc: dds_cdrstream_desc = std::mem::zeroed();
-            dds_cdrstream_desc_init(
+            dds_cdrstream_desc_init_with_nops(
                 &mut desc,
                 &dds_cdrstream_default_allocator,
                 T::descriptor_size(),
                 T::descriptor_align(),
                 T::flagset(),
                 ops.as_ptr(),
+                ops.len() as u32,
                 if keys.is_empty() {
                     std::ptr::null()
                 } else {

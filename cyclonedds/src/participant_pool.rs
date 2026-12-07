@@ -61,7 +61,10 @@ impl ParticipantPool {
             DomainParticipant::new(domain_id)?
         };
 
-        let mut p = self.participants.lock().unwrap();
+        let mut p = self
+            .participants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         p.insert(
             domain_id,
             PoolEntry {
@@ -74,7 +77,10 @@ impl ParticipantPool {
 
     /// Remove a participant from the pool.
     pub fn leave_domain(&self, domain_id: u32) -> DdsResult<()> {
-        let mut p = self.participants.lock().unwrap();
+        let mut p = self
+            .participants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         p.remove(&domain_id);
         Ok(())
     }
@@ -87,7 +93,7 @@ impl ParticipantPool {
     fn participant_for_domain(&self, domain_id: u32) -> DdsResult<DomainParticipant> {
         self.participants
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&domain_id)
             .map(|entry| entry.participant.clone())
             .ok_or_else(|| crate::DdsError::BadParameter("domain not in pool".into()))
@@ -145,7 +151,10 @@ impl ParticipantPool {
 
     /// Update heartbeat timestamp for a domain.
     pub fn heartbeat(&self, domain_id: u32) -> DdsResult<()> {
-        let mut p = self.participants.lock().unwrap();
+        let mut p = self
+            .participants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(entry) = p.get_mut(&domain_id) {
             entry.last_heartbeat = Instant::now();
             Ok(())
@@ -156,7 +165,10 @@ impl ParticipantPool {
 
     /// Remove participants that have not sent a heartbeat within the threshold.
     pub fn purge_stale(&self, threshold: Duration) -> Vec<u32> {
-        let mut p = self.participants.lock().unwrap();
+        let mut p = self
+            .participants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let now = Instant::now();
         let stale: Vec<u32> = p
             .iter()
@@ -171,7 +183,10 @@ impl ParticipantPool {
 
     /// List all domains currently in the pool.
     pub fn domains(&self) -> Vec<u32> {
-        let p = self.participants.lock().unwrap();
+        let p = self
+            .participants
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         p.keys().copied().collect()
     }
 }

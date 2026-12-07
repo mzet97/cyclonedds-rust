@@ -183,15 +183,16 @@ pub use topic::{
     DiscriminantType, KeyDescriptor, Topic, TopicKeyDescriptor, UntypedTopic, DDS_OP_MASK_CONST,
     DDS_OP_SUBTYPE_MASK_CONST, DDS_OP_TYPE_MASK_CONST, OP_ADR, OP_DLC, OP_FLAG_DEF, OP_FLAG_EXT,
     OP_FLAG_FP, OP_FLAG_KEY, OP_FLAG_MU, OP_FLAG_OPT, OP_FLAG_SGN, OP_FLAG_SZ_SHIFT, OP_JEQ4,
-    OP_KOF, OP_MID, OP_RTS, SUBTYPE_1BY, SUBTYPE_2BY, SUBTYPE_4BY, SUBTYPE_8BY, SUBTYPE_BSQ,
-    SUBTYPE_BST, SUBTYPE_ENU, SUBTYPE_SEQ, SUBTYPE_STR, SUBTYPE_STU, TYPE_1BY, TYPE_2BY, TYPE_4BY,
-    TYPE_8BY, TYPE_ARR, TYPE_BSQ, TYPE_BST, TYPE_ENU, TYPE_EXT, TYPE_SEQ, TYPE_STR, TYPE_UNI,
+    OP_KOF, OP_MID, OP_RTS, SUBTYPE_1BY, SUBTYPE_2BY, SUBTYPE_4BY, SUBTYPE_8BY, SUBTYPE_BLN,
+    SUBTYPE_BSQ, SUBTYPE_BST, SUBTYPE_ENU, SUBTYPE_SEQ, SUBTYPE_STR, SUBTYPE_STU, TYPE_1BY,
+    TYPE_2BY, TYPE_4BY, TYPE_8BY, TYPE_ARR, TYPE_BLN, TYPE_BSQ, TYPE_BST, TYPE_ENU, TYPE_EXT,
+    TYPE_SEQ, TYPE_STR, TYPE_UNI,
 };
 #[cfg(feature = "native")]
 pub use type_discovery::{
     cdr_to_dynamic_data, discover_all_publication_types, discover_all_subscription_types,
     discover_type_from_endpoint, discover_type_from_publication, discover_type_from_subscription,
-    discover_type_from_type_info, dynamic_data_to_cdr, DiscoveredType,
+    discover_type_from_type_info, dynamic_data_to_cdr, write_dynamic_data, DiscoveredType,
 };
 #[cfg(feature = "native")]
 pub use waitset::{GuardCondition, QcGuard, QueryCondition, ReadCondition, WaitSet};

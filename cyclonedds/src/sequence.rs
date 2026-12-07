@@ -173,6 +173,10 @@ impl<T> Drop for DdsSequence<T> {
             }
             dds_free(self._buffer as *mut c_void);
         }
+        self._buffer = ptr::null_mut();
+        self._length = 0;
+        self._maximum = 0;
+        self._release = false;
     }
 }
 
@@ -358,6 +362,10 @@ impl<T, const N: usize> Drop for DdsBoundedSequence<T, N> {
             }
             dds_free(self._buffer as *mut c_void);
         }
+        self._buffer = ptr::null_mut();
+        self._length = 0;
+        self._maximum = 0;
+        self._release = false;
     }
 }
 
@@ -402,5 +410,5 @@ impl_primitive_sequence_element!(
     f64,
     crate::TYPE_SEQ | crate::SUBTYPE_8BY | crate::OP_FLAG_FP
 );
-impl_primitive_sequence_element!(bool, crate::TYPE_SEQ | crate::SUBTYPE_1BY);
+impl_primitive_sequence_element!(bool, crate::TYPE_SEQ | crate::SUBTYPE_BLN);
 impl_primitive_sequence_element!(DdsString, crate::TYPE_SEQ | crate::SUBTYPE_STR);

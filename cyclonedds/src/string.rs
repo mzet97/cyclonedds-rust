@@ -96,6 +96,7 @@ impl Drop for DdsString {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
             unsafe { dds_string_free(self.ptr) };
+            self.ptr = std::ptr::null_mut();
         }
     }
 }
