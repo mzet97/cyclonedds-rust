@@ -54,31 +54,71 @@ unsafe fn drain<T: DdsType>(
     take: bool,
     max_samples: usize,
 ) -> DdsResult<Vec<T>> {
-    let mut samples: Vec<*mut std::ffi::c_void> = vec![std::ptr::null_mut(); max_samples];
-    let mut infos: Vec<dds_sample_info> = vec![std::mem::zeroed(); max_samples];
+    if max_samples <= DEFAULT_BATCH {
+        let mut samples: [*mut std::ffi::c_void; DEFAULT_BATCH] =
+            [std::ptr::null_mut(); DEFAULT_BATCH];
+        let mut infos: [std::mem::MaybeUninit<dds_sample_info>; DEFAULT_BATCH] =
+            [const { std::mem::MaybeUninit::uninit() }; DEFAULT_BATCH];
+        let n = if take {
+            dds_take(
+                entity,
+                samples.as_mut_ptr(),
+                infos.as_mut_ptr() as *mut dds_sample_info_t,
+                max_samples,
+                max_samples as u32,
+            )
+        } else {
+            dds_read(
+                entity,
+                samples.as_mut_ptr(),
+                infos.as_mut_ptr() as *mut dds_sample_info_t,
+                max_samples,
+                max_samples as u32,
+            )
+        };
+        if n < 0 {
+            return Err(crate::DdsError::from(n));
+        }
+        let n = (n as usize).min(max_samples);
+        let mut result = Vec::with_capacity(n);
+        for i in 0..n {
+            let info = infos[i].assume_init_ref();
+            if info.valid_data && !samples[i].is_null() {
+                if let Ok(data) = T::clone_out(samples[i] as *const T) {
+                    result.push(data);
+                }
+            }
+        }
+        let _ = dds_return_loan(entity, samples.as_mut_ptr(), n as i32);
+        return Ok(result);
+    }
+
+    let capped = max_samples.min(u32::MAX as usize);
+    let mut samples: Vec<*mut std::ffi::c_void> = vec![std::ptr::null_mut(); capped];
+    let mut infos: Vec<dds_sample_info> = vec![std::mem::zeroed(); capped];
 
     let n = if take {
         dds_take(
             entity,
             samples.as_mut_ptr(),
             infos.as_mut_ptr() as *mut dds_sample_info_t,
-            max_samples,
-            max_samples as u32,
+            capped,
+            capped as u32,
         )
     } else {
         dds_read(
             entity,
             samples.as_mut_ptr(),
             infos.as_mut_ptr() as *mut dds_sample_info_t,
-            max_samples,
-            max_samples as u32,
+            capped,
+            capped as u32,
         )
     };
 
     if n < 0 {
         return Err(crate::DdsError::from(n));
     }
-    let n = n as usize;
+    let n = (n as usize).min(capped);
 
     let mut result = Vec::with_capacity(n);
     for i in 0..n {

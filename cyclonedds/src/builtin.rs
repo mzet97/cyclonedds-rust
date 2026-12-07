@@ -378,7 +378,10 @@ impl BuiltinEndpointSample {
                 "CycloneDDS returned null endpoint typeinfo".into(),
             ));
         }
-        Ok(TypeInfo::from_raw(ptr.cast_mut()))
+        // `dds_builtintopic_get_endpoint_type_info` returns a borrowed pointer
+        // owned by the built-in sample; duplicate it so `TypeInfo::drop` does not
+        // double-free when the sample is returned/dropped.
+        TypeInfo::from_borrowed(ptr)
     }
 
     pub fn create_topic_descriptor(

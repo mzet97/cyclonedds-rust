@@ -276,6 +276,11 @@ impl DomainParticipant {
 
         // Build a native sample buffer and write the DynamicValue into it
         let size = descriptor.size() as usize;
+        if size == 0 {
+            return Err(DdsError::BadParameter(
+                "dynamic type descriptor has zero sample size".into(),
+            ));
+        }
         let align = std::cmp::max(descriptor.align() as usize, 1);
         let layout = std::alloc::Layout::from_size_align(size, align)
             .map_err(|_| DdsError::BadParameter("invalid type layout for dynamic data".into()))?;
@@ -290,6 +295,15 @@ impl DomainParticipant {
             let native_write =
                 crate::type_discovery::write_data_to_native(data, buf, descriptor.ops());
             if let Err(error) = native_write {
+                // Free any partially allocated CycloneDDS string/sequence fields
+                // before deallocating the outer sample buffer.
+                if !descriptor.ops().is_empty() {
+                    dds_stream_free_sample(
+                        buf as *mut std::ffi::c_void,
+                        &dds_cdrstream_default_allocator,
+                        descriptor.ops().as_ptr(),
+                    );
+                }
                 std::alloc::dealloc(buf, layout);
                 return Err(error);
             }
@@ -397,91 +411,51 @@ impl DomainParticipant {
     pub fn create_builtin_participant_reader(
         &self,
     ) -> DdsResult<DataReader<BuiltinParticipantSample>> {
-        // SAFETY: CycloneDDS defines this builtin handle as a participant topic
-        // with `BuiltinParticipantSample` layout; `self` owns the subscriber
-        // handle for the returned reader's lifetime.
-        unsafe { DataReader::from_entities(self.entity(), BUILTIN_TOPIC_DCPSPARTICIPANT) }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSPARTICIPANT, None)
     }
 
     pub fn create_builtin_participant_reader_with_qos(
         &self,
         qos: &Qos,
     ) -> DdsResult<DataReader<BuiltinParticipantSample>> {
-        // SAFETY: same fixed builtin topic/type relationship as the method
-        // above; `self` keeps the participant handle alive.
-        unsafe {
-            DataReader::from_entities_with(
-                self.entity(),
-                BUILTIN_TOPIC_DCPSPARTICIPANT,
-                Some(qos),
-                None,
-            )
-        }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSPARTICIPANT, Some(qos))
     }
 
     pub fn create_builtin_topic_reader(&self) -> DdsResult<DataReader<BuiltinTopicSample>> {
-        // SAFETY: `BUILTIN_TOPIC_DCPSTOPIC` is defined by CycloneDDS with the
-        // `BuiltinTopicSample` layout and `self` keeps its handle alive.
-        unsafe { DataReader::from_entities(self.entity(), BUILTIN_TOPIC_DCPSTOPIC) }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSTOPIC, None)
     }
 
     pub fn create_builtin_topic_reader_with_qos(
         &self,
         qos: &Qos,
     ) -> DdsResult<DataReader<BuiltinTopicSample>> {
-        // SAFETY: same fixed builtin topic/type relationship as the method
-        // above; `self` keeps the participant handle alive.
-        unsafe {
-            DataReader::from_entities_with(self.entity(), BUILTIN_TOPIC_DCPSTOPIC, Some(qos), None)
-        }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSTOPIC, Some(qos))
     }
 
     pub fn create_builtin_publication_reader(
         &self,
     ) -> DdsResult<DataReader<BuiltinEndpointSample>> {
-        // SAFETY: CycloneDDS defines the publication builtin topic with the
-        // `BuiltinEndpointSample` layout; `self` keeps its handle alive.
-        unsafe { DataReader::from_entities(self.entity(), BUILTIN_TOPIC_DCPSPUBLICATION) }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSPUBLICATION, None)
     }
 
     pub fn create_builtin_publication_reader_with_qos(
         &self,
         qos: &Qos,
     ) -> DdsResult<DataReader<BuiltinEndpointSample>> {
-        // SAFETY: same fixed builtin topic/type relationship as the method
-        // above; `self` keeps the participant handle alive.
-        unsafe {
-            DataReader::from_entities_with(
-                self.entity(),
-                BUILTIN_TOPIC_DCPSPUBLICATION,
-                Some(qos),
-                None,
-            )
-        }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSPUBLICATION, Some(qos))
     }
 
     pub fn create_builtin_subscription_reader(
         &self,
     ) -> DdsResult<DataReader<BuiltinEndpointSample>> {
-        // SAFETY: CycloneDDS defines the subscription builtin topic with the
-        // `BuiltinEndpointSample` layout; `self` keeps its handle alive.
-        unsafe { DataReader::from_entities(self.entity(), BUILTIN_TOPIC_DCPSSUBSCRIPTION) }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSSUBSCRIPTION, None)
     }
 
     pub fn create_builtin_subscription_reader_with_qos(
         &self,
         qos: &Qos,
     ) -> DdsResult<DataReader<BuiltinEndpointSample>> {
-        // SAFETY: same fixed builtin topic/type relationship as the method
-        // above; `self` keeps the participant handle alive.
-        unsafe {
-            DataReader::from_entities_with(
-                self.entity(),
-                BUILTIN_TOPIC_DCPSSUBSCRIPTION,
-                Some(qos),
-                None,
-            )
-        }
+        DataReader::create_builtin(self, BUILTIN_TOPIC_DCPSSUBSCRIPTION, Some(qos))
     }
 
     pub fn create_publisher(&self) -> DdsResult<Publisher> {
