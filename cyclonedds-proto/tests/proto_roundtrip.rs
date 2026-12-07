@@ -315,6 +315,20 @@ fn dataframe_decode_rejects_mixed_flags_oversize_and_newer_proto() {
             if got == u32::MAX as usize && max == MAX_FRAME_BYTES
     ));
 
+    // Individual lengths below MAX_FRAME_BYTES whose sum exceeds MAX_FRAME_BYTES.
+    let half = (MAX_FRAME_BYTES / 2) + 1;
+    let mut combined_too_large = vec![0u8; 4 + 4 + half + 4 + 4];
+    combined_too_large[0..2].copy_from_slice(&PROTO_VERSION.to_le_bytes());
+    combined_too_large[2..4].copy_from_slice(&FLAG_CDR_LE.to_le_bytes());
+    combined_too_large[4..8].copy_from_slice(&(half as u32).to_le_bytes());
+    combined_too_large[8..8 + half].fill(b'a');
+    combined_too_large[8 + half..12 + half].copy_from_slice(&(half as u32).to_le_bytes());
+    assert!(matches!(
+        DataFrame::decode(&combined_too_large).unwrap_err(),
+        ProtoError::TooLarge { got, max }
+            if got == half * 2 && max == MAX_FRAME_BYTES
+    ));
+
     // Newer protocol version decodes structurally, then fails closed.
     let mut newer = DataFrame {
         proto: PROTO_VERSION,

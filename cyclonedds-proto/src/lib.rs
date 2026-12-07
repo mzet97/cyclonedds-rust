@@ -300,13 +300,20 @@ impl DataFrame {
         let topic = core::str::from_utf8(topic_bytes)
             .map_err(|_| ProtoError::InvalidFrame("topic is not utf-8"))?;
         let cdr_len = u32le(take(&mut cur, 4)?) as usize;
-        if cdr_len > MAX_FRAME_BYTES || cur.len() != cdr_len + 4 {
-            if cdr_len > MAX_FRAME_BYTES {
-                return Err(ProtoError::TooLarge {
-                    got: cdr_len,
-                    max: MAX_FRAME_BYTES,
-                });
-            }
+        if cdr_len > MAX_FRAME_BYTES {
+            return Err(ProtoError::TooLarge {
+                got: cdr_len,
+                max: MAX_FRAME_BYTES,
+            });
+        }
+        let combined = topic_len.saturating_add(cdr_len);
+        if combined > MAX_FRAME_BYTES {
+            return Err(ProtoError::TooLarge {
+                got: combined,
+                max: MAX_FRAME_BYTES,
+            });
+        }
+        if cur.len() != cdr_len + 4 {
             return Err(ProtoError::InvalidFrame("trailing bytes mismatch"));
         }
         let cdr = take(&mut cur, cdr_len)?.to_vec();
