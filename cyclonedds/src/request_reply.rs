@@ -1,5 +1,4 @@
 use crate::{
-    entity::DdsEntity,
     error::{DdsError, DdsResult},
     DataReader, DataWriter, DdsType, DomainParticipant, Publisher, Qos, Subscriber,
 };
@@ -116,7 +115,7 @@ where
         };
 
         Ok(Requester {
-            _participant: DomainParticipant::new(participant.entity() as u32)?,
+            _participant: participant.clone(),
             _publisher: publisher,
             _subscriber: subscriber,
             writer,
@@ -237,7 +236,7 @@ where
         };
 
         Ok(Replier {
-            _participant: DomainParticipant::new(participant.entity() as u32)?,
+            _participant: participant.clone(),
             _publisher: publisher,
             _subscriber: subscriber,
             writer,

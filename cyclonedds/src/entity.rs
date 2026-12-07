@@ -414,7 +414,15 @@ pub trait DdsEntity {
         TypeInfo::from_entity(self.entity())
     }
 
-    fn get_type_object(
+    /// Retrieve a [`TypeObject`] using a raw CycloneDDS `dds_typeid_t` pointer.
+    ///
+    /// # Safety
+    ///
+    /// `type_id` must be a valid, aligned pointer to an initialized
+    /// `dds_typeid_t` for the duration of the call. Prefer
+    /// [`DdsEntity::get_minimal_type_object`] or
+    /// [`DdsEntity::get_complete_type_object`] for safe access.
+    unsafe fn get_type_object(
         &self,
         type_id: *const dds_typeid_t,
         timeout: dds_duration_t,

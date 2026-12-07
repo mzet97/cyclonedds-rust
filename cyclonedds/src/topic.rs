@@ -94,6 +94,10 @@ impl DdsEntity for UntypedTopic {
     fn entity(&self) -> dds_entity_t {
         self.inner.handle()
     }
+
+    fn get_sertype(&self) -> DdsResult<crate::xtypes::SertypeHandle> {
+        crate::xtypes::SertypeHandle::from_entity(self.entity(), Arc::clone(&self.inner))
+    }
 }
 
 impl OwnedHandle for UntypedTopic {
@@ -153,6 +157,7 @@ pub const TYPE_BST: u32 = VAL_BST << 16;
 pub const TYPE_SEQ: u32 = VAL_SEQ << 16;
 pub const TYPE_BSQ: u32 = VAL_BSQ << 16;
 pub const TYPE_ARR: u32 = VAL_ARR << 16;
+pub const TYPE_BLN: u32 = dds_stream_typecode_primary_DDS_OP_TYPE_BLN;
 pub const TYPE_ENU: u32 = dds_stream_typecode_primary_DDS_OP_TYPE_ENU;
 pub const TYPE_EXT: u32 = dds_stream_typecode_primary_DDS_OP_TYPE_EXT;
 pub const TYPE_UNI: u32 = dds_stream_typecode_primary_DDS_OP_TYPE_UNI;
@@ -166,6 +171,7 @@ pub const SUBTYPE_BST: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_BST;
 pub const SUBTYPE_SEQ: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_SEQ;
 pub const SUBTYPE_BSQ: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_BSQ;
 pub const SUBTYPE_STU: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_STU;
+pub const SUBTYPE_BLN: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_BLN;
 pub const SUBTYPE_ENU: u32 = dds_stream_typecode_subtype_DDS_OP_SUBTYPE_ENU;
 pub const OP_FLAG_SZ_SHIFT: u32 = DDS_OP_FLAG_SZ_SHIFT;
 pub const DDS_OP_MASK_CONST: u32 = DDS_OP_MASK;
@@ -565,6 +571,10 @@ impl<T: DdsType> Topic<T> {
 impl<T> DdsEntity for Topic<T> {
     fn entity(&self) -> dds_entity_t {
         self.inner.handle()
+    }
+
+    fn get_sertype(&self) -> DdsResult<crate::xtypes::SertypeHandle> {
+        crate::xtypes::SertypeHandle::from_entity(self.entity(), Arc::clone(&self.inner))
     }
 }
 

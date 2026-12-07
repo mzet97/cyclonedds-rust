@@ -622,6 +622,27 @@ pub fn dynamic_data_to_cdr(
     output.to_vec()
 }
 
+/// Marshal `data` into an aligned native CycloneDDS sample matching `descriptor`
+/// and publish it on a raw untyped DDS writer handle.
+///
+/// # Safety
+///
+/// `writer_entity` must be a live CycloneDDS DataWriter created for a topic
+/// whose type layout matches `descriptor`.
+pub unsafe fn write_dynamic_data(
+    writer_entity: dds_entity_t,
+    data: &crate::DynamicData,
+    descriptor: &TopicDescriptor,
+) -> DdsResult<()> {
+    validate_data_for_native(data, descriptor.ops())?;
+    let mut native = DynamicNativeSample::new(descriptor)?;
+    write_data_to_native(data, native.as_mut_bytes(), descriptor.ops())?;
+    // SAFETY: `writer_entity` matches `descriptor` (caller invariant) and
+    // `native` holds an initialized, properly aligned sample freed on drop.
+    let ret = unsafe { dds_write(writer_entity, native.as_ptr()) };
+    crate::error::check(ret)
+}
+
 /// Deserialize CDR bytes into a `DynamicData` value using the given schema
 /// and topic descriptor.
 ///
@@ -933,15 +954,19 @@ fn write_primitive_to_native(
             unsafe { std::ptr::write(dst.cast::<f64>(), *v) };
         }
         (TYPE_STR, DV::String(s)) => {
-            // DDS string fields store a char* in the native buffer.
-            // We need the pointer to outlive this function, so we leak it.
-            // This is acceptable because dds_stream_free_sample will clean up
-            // the native sample's heap allocations.
-            let leaked = std::ffi::CString::new(s.as_str())
+            // DDS string fields store a char* allocated by CycloneDDS's allocator
+            // so `dds_stream_free_sample` (`ddsrt_free` / C `free`) frees memory
+            // from the matching allocator rather than Rust's global allocator.
+            let cstr = std::ffi::CString::new(s.as_str())
                 .map_err(|_| DdsError::BadParameter("string contains an interior null".into()))?;
-            // SAFETY: `dst` is aligned pointer storage and CycloneDDS takes
-            // ownership of this CString through `dds_stream_free_sample`.
-            unsafe { std::ptr::write(dst.cast::<*const i8>(), leaked.into_raw()) };
+            // SAFETY: `cstr.as_ptr()` is a valid NUL-terminated C string;
+            // `dds_string_dup` returns a CycloneDDS-owned duplicate freed later
+            // by `dds_stream_free_sample`. `dst` is aligned pointer storage.
+            let dup = unsafe { dds_string_dup(cstr.as_ptr()) };
+            if dup.is_null() {
+                return Err(DdsError::OutOfMemory);
+            }
+            unsafe { std::ptr::write(dst.cast::<*mut std::ffi::c_char>(), dup) };
         }
         (TYPE_BST, DV::String(s)) => {
             let bytes = s.as_bytes();

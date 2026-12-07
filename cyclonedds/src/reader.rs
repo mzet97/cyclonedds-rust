@@ -95,6 +95,20 @@ impl<T: DdsType> DataReader<T> {
         Self::create(subscriber, topic, qos, listener, Vec::new())
     }
 
+    pub(crate) fn create_builtin(
+        participant: &crate::DomainParticipant,
+        builtin_topic: dds_entity_t,
+        qos: Option<&Qos>,
+    ) -> DdsResult<Self> {
+        Self::create(
+            participant.entity(),
+            builtin_topic,
+            qos,
+            None,
+            vec![participant.owned().clone()],
+        )
+    }
+
     fn create(
         subscriber: dds_entity_t,
         topic: dds_entity_t,
@@ -128,37 +142,42 @@ impl<T: DdsType> DataReader<T> {
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     fn read_impl(&self, take: bool) -> DdsResult<Vec<T>> {
+        const MAX_SAMPLES: usize = 256;
         unsafe {
-            let max_samples: usize = 256;
-            let mut samples: Vec<*mut std::ffi::c_void> = vec![ptr::null_mut(); max_samples];
-            let mut infos: Vec<dds_sample_info> = vec![std::mem::zeroed(); max_samples];
+            // Stack-allocated batch buffers avoid ~18 KiB of heap allocation
+            // and zero-initialization on every `read()`/`take()` call.
+            let mut samples: [*mut std::ffi::c_void; MAX_SAMPLES] = [ptr::null_mut(); MAX_SAMPLES];
+            let mut infos: [std::mem::MaybeUninit<dds_sample_info>; MAX_SAMPLES] =
+                [const { std::mem::MaybeUninit::uninit() }; MAX_SAMPLES];
 
             let n = if take {
                 dds_take(
                     self.entity(),
                     samples.as_mut_ptr(),
                     infos.as_mut_ptr() as *mut dds_sample_info_t,
-                    max_samples,
-                    max_samples as u32,
+                    MAX_SAMPLES,
+                    MAX_SAMPLES as u32,
                 )
             } else {
                 dds_read(
                     self.entity(),
                     samples.as_mut_ptr(),
                     infos.as_mut_ptr() as *mut dds_sample_info_t,
-                    max_samples,
-                    max_samples as u32,
+                    MAX_SAMPLES,
+                    MAX_SAMPLES as u32,
                 )
             };
 
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(MAX_SAMPLES);
 
             let mut result = Vec::with_capacity(n);
             for i in 0..n {
-                if infos[i].valid_data && !samples[i].is_null() {
+                // SAFETY: CycloneDDS initializes `infos[0..n]` on a successful read/take.
+                let info = infos[i].assume_init_ref();
+                if info.valid_data && !samples[i].is_null() {
                     // An undecodable sample -- a union whose discriminator is not
                     // a declared case, say -- is skipped rather than failing the
                     // whole batch: one bad peer must not stop delivery of
@@ -452,7 +471,12 @@ impl<T: DdsType> DataReader<T> {
                 native.as_mut_ptr() as *mut std::ffi::c_void,
             );
             crate::error::check(ret)?;
-            T::clone_out(native.as_ptr() as *const T)
+            let out = T::clone_out(native.as_ptr() as *const T);
+            // Drop the temporary native key sample so any CycloneDDS-allocated
+            // key fields (e.g. `DdsString`/`DdsSequence`) are freed cleanly;
+            // untouched non-key fields remain zeroed (valid no-op on Drop).
+            std::ptr::drop_in_place(native.as_mut_ptr());
+            out
         }
     }
 
@@ -643,6 +667,10 @@ impl<T: DdsType> DataReader<T> {
 impl<T: DdsType> DdsEntity for DataReader<T> {
     fn entity(&self) -> dds_entity_t {
         self.inner.handle()
+    }
+
+    fn get_sertype(&self) -> DdsResult<crate::xtypes::SertypeHandle> {
+        crate::xtypes::SertypeHandle::from_entity(self.entity(), Arc::clone(&self.inner))
     }
 }
 
