@@ -118,8 +118,13 @@ impl<'a, T: crate::DdsType> Loan<'a, T> {
     /// copied, so this is the path to use when the sample is large and only a
     /// few fields are read. The borrow ends when the `Loan` is dropped.
     pub fn iter_native(&self) -> impl Iterator<Item = Sample<&T::Native>> + '_ {
+        let align = std::mem::align_of::<T::Native>();
         (0..self.count)
-            .filter(move |&i| self.infos[i].valid_data && !self.samples[i].is_null())
+            .filter(move |&i| {
+                self.infos[i].valid_data
+                    && !self.samples[i].is_null()
+                    && (self.samples[i] as usize) % align == 0
+            })
             .map(move |i| unsafe {
                 Sample {
                     data: &*(self.samples[i] as *const T::Native),

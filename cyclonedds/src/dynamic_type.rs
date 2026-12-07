@@ -149,10 +149,16 @@ impl DynamicTypeSpec {
                 },
             },
             Self::Dynamic(owner) => {
-                let owner = ManuallyDrop::new(owner);
+                let mut owner = ManuallyDrop::new(owner);
+                let raw = owner.raw;
+                // SAFETY: `owner` is wrapped in `ManuallyDrop` so
+                // `DynamicTypeRefOwner::drop` will not unref `raw` (ownership
+                // transfers to CycloneDDS), while we drop `owner.schema` so its
+                // Rust heap allocations are freed cleanly.
+                unsafe { std::ptr::drop_in_place(&mut owner.schema) };
                 dds_dynamic_type_spec_t {
                     kind: dds_dynamic_type_spec_kind_DDS_DYNAMIC_TYPE_KIND_DEFINITION,
-                    type_: dds_dynamic_type_spec__bindgen_ty_1 { type_: owner.raw },
+                    type_: dds_dynamic_type_spec__bindgen_ty_1 { type_: raw },
                 }
             }
         }

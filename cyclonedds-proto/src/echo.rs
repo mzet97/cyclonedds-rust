@@ -125,13 +125,18 @@ pub fn decode_echo_xcdr1(buf: &[u8]) -> ProtoResult<EchoMsg> {
     }
     let text = core::str::from_utf8(&raw[..text_len - 1])
         .map_err(|_| ProtoError::Serialization("echo text is not utf-8".into()))?;
+    if text.as_bytes().contains(&0) {
+        return Err(ProtoError::Serialization(
+            "echo text contains interior NUL".into(),
+        ));
+    }
     let pad = (4 - (text_len % 4)) % 4;
     read_bytes(&mut cur, pad)?;
     let seq_len = read_u32le(&mut cur)? as usize;
     if seq_len > MAX_ECHO_VALUES {
         return Err(ProtoError::TooLarge {
-            got: seq_len * 4,
-            max: MAX_ECHO_VALUES * 4,
+            got: seq_len.saturating_mul(4),
+            max: MAX_ECHO_VALUES.saturating_mul(4),
         });
     }
     // `seq_len <= MAX_ECHO_VALUES` (checked above): this reserves at most

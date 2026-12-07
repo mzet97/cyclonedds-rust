@@ -463,6 +463,10 @@ impl<T: DdsType> DdsEntity for DataWriter<T> {
     fn entity(&self) -> dds_entity_t {
         self.inner.handle()
     }
+
+    fn get_sertype(&self) -> DdsResult<crate::xtypes::SertypeHandle> {
+        crate::xtypes::SertypeHandle::from_entity(self.entity(), Arc::clone(&self.inner))
+    }
 }
 
 impl<T: DdsType> OwnedHandle for DataWriter<T> {

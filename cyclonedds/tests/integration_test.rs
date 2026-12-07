@@ -2643,8 +2643,8 @@ fn test_typeinfo_and_descriptor_can_create_topics_with_qos() {
 
 #[test]
 fn test_builtin_samples_can_find_existing_topics() {
-    let participant1 = DomainParticipant::new(141).unwrap();
-    let participant2 = DomainParticipant::new(141).unwrap();
+    let participant1 = DomainParticipant::new(0).unwrap();
+    let participant2 = DomainParticipant::new(0).unwrap();
     let publisher = participant1.create_publisher().unwrap();
     let subscriber = participant1.create_subscriber().unwrap();
     let topic_name = unique_name("test_builtin_samples_can_find_existing_topics");

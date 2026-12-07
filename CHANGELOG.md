@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-07
+
+### Security
+
+- **Fix double-free in `BuiltinEndpointSample::type_info()` and
+  `MatchedEndpoint::type_info()`** by duplicating the borrowed C
+  `ddsi_typeinfo_t` via `ddsi_typeinfo_dup` (`TypeInfo::from_borrowed`)
+  instead of taking ownership of the sample's internal pointer.
+- **Fix use-after-free and `gv->sertypes_lock` abort in
+  `DdsEntity::get_sertype()`** by retaining a `ddsi_sertype_ref` refcount
+  and ancestor `Arc<OwnedEntity>` inside `SertypeHandle` / `OwnedSertype`,
+  releasing with `ddsi_sertype_unref` on drop.
+- **Mark `DdsEntity::get_type_object` as `unsafe fn`** and reject null
+  `dds_typeid_t` pointers in `TypeObject::from_entity_type_id`.
+- **Fix cross-allocator free UB in dynamic publishing and serialization** by
+  allocating dynamic native strings via `dds_string_dup` (matching
+  `dds_stream_free_sample`) instead of `CString::into_raw()`, freeing
+  partially populated samples on error, and guarding zero-sized `Layout`
+  allocations and empty CDR buffer copies.
+- **Fix `cyclonedds-derive` `Option<T>` and `bool` codegen soundness:**
+  `Option<DdsString>` now emits inline `OP_ADR | OP_FLAG_OPT | TYPE_STR`,
+  optional inline heap types (`Option<DdsSequence<T>>`,
+  `Option<DdsBoundedSequence<T, N>>`) clone instead of `ptr::read`
+  (preventing double-free), `Option<[T; N]>` is rejected at compile time,
+  and `bool` fields/arrays/sequences/unions emit `TYPE_BLN` / `SUBTYPE_BLN`.
+- **Fix `cyclonedds-cli` memory corruption and CLI panics:** route `publish`,
+  `bridge`, `echo`, and `replay` through `cyclonedds::write_dynamic_data`
+  instead of handing raw CDR bytes or `CString` pointers to `dds_write`;
+  reject `--rate 0` with `BadParameter`; fix p99 index operator precedence
+  in `metrics`.
+- **Dependencies:** update `rustix` `1.1.4 -> 1.1.6` (`RUSTSEC-2026-0486`) and
+  `pin-project-lite` `0.2.17 -> 0.2.19` (yanked).
+
+### Fixed
+
+- **Fix 92-byte memory leak in `DynamicTypeSpec::into_raw()`** (confirmed by
+  LeakSanitizer and Valgrind Memcheck) by dropping `DynamicTypeSchema` while
+  transferring only the C descriptor pointer.
+- **Fix `Requester::new` and `Replier::new`** passing an entity handle as a
+  domain ID to `DomainParticipant::new(...)`; both now clone the provided
+  `DomainParticipant`.
+- **Fix `DataReader::instance_get_key`** leaking heap-backed key fields
+  (`DdsString` / `DdsSequence`) by dropping the native buffer via
+  `drop_in_place`.
+- **Fix built-in topic readers (`create_builtin_*_reader`)** retaining
+  `Arc<OwnedEntity>` from `DomainParticipant` via `DataReader::create_builtin`.
+- **Fix `CdrSerializer` / `CdrDeserializer`** descriptor initialization to
+  use `dds_cdrstream_desc_init_with_nops` (preserving `OP_MID`) and return
+  `DdsError` instead of panicking on interior NUL key names.
+- **Fix `DdsString::drop` and `DdsSequence::drop`** to clear freed pointers
+  as defense-in-depth.
+- **Fix `cyclonedds-proto`** combined `topic_len + cdr_len > MAX_FRAME_BYTES`
+  validation in `DataFrame::decode`, plus interior NUL validation and
+  `wasm32` overflow protection in `echo::decode_echo_xcdr1`.
+- **Fix `dds-wasm-bridge`** concurrent TCP write interleaving by serializing
+  writes through a shared `Mutex<TcpStream>` and handling thread spawn
+  failures without panicking.
+- **Fix `ParticipantPool`** mutex poison panics, `Loan::iter_native`
+  unaligned sample pointer filtering, and `integration_test.rs` hardcoded
+  domain `141` -> `0`.
+
+### Performance
+
+- Eliminate per-call heap allocations in `DataReader::read_impl` and
+  `async::drain` for batches `<= 256` samples using stack-allocated
+  `MaybeUninit` buffers (verified with `heaptrack`: -56.1% temporary
+  allocations and -14.3% total allocations in pub/sub workload).
+
 ## [3.1.0] - 2026-12-05
 
 ### Added

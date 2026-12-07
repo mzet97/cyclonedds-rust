@@ -208,24 +208,58 @@ impl Drop for OwnedTypeId {
 }
 
 pub struct SertypeHandle {
-    ptr: *const ddsi_sertype,
+    ptr: *mut ddsi_sertype,
+    /// Retains the originating entity (and transitively its DomainParticipant)
+    /// so `gv->sertypes_lock` stays alive until `SertypeHandle::drop` runs
+    /// `ddsi_sertype_unref`.
+    _owner: Option<std::sync::Arc<crate::entity::OwnedEntity>>,
 }
 
 pub struct OwnedSertype {
     ptr: *mut ddsi_sertype,
+    _owner: Option<std::sync::Arc<crate::entity::OwnedEntity>>,
 }
 
 impl SertypeHandle {
     pub(crate) fn from_raw(ptr: *const ddsi_sertype) -> DdsResult<Self> {
+        Self::from_raw_with_owner(ptr, None)
+    }
+
+    pub(crate) fn from_raw_with_owner(
+        ptr: *const ddsi_sertype,
+        owner: Option<std::sync::Arc<crate::entity::OwnedEntity>>,
+    ) -> DdsResult<Self> {
         if ptr.is_null() {
-            Err(DdsError::Other("CycloneDDS returned null sertype".into()))
+            return Err(DdsError::Other("CycloneDDS returned null sertype".into()));
+        }
+        // SAFETY: `dds_get_entity_sertype` returns a borrowed pointer valid while
+        // the calling entity is alive; incrementing its refcount here and
+        // retaining `owner` keeps both the sertype and its domain `gv` alive
+        // until `SertypeHandle::drop` calls `ddsi_sertype_unref`.
+        let owned = unsafe { ddsi_sertype_ref(ptr) };
+        if owned.is_null() {
+            Err(DdsError::OutOfResources)
         } else {
-            Ok(Self { ptr })
+            Ok(Self {
+                ptr: owned,
+                _owner: owner,
+            })
         }
     }
 
+    pub(crate) fn from_entity(
+        entity: dds_entity_t,
+        owner: std::sync::Arc<crate::entity::OwnedEntity>,
+    ) -> DdsResult<Self> {
+        let mut ptr = std::ptr::null();
+        // SAFETY: `entity` is kept alive by `owner`; CycloneDDS writes the
+        // borrowed sertype pointer into `ptr` on success.
+        unsafe { check(dds_get_entity_sertype(entity, &mut ptr))? };
+        Self::from_raw_with_owner(ptr, Some(owner))
+    }
+
     pub fn as_ptr(&self) -> *const ddsi_sertype {
-        self.ptr
+        self.ptr.cast_const()
     }
 
     pub fn hash(&self) -> u32 {
@@ -241,7 +275,10 @@ impl SertypeHandle {
         if ptr.is_null() {
             Err(DdsError::OutOfResources)
         } else {
-            Ok(OwnedSertype { ptr })
+            Ok(OwnedSertype {
+                ptr,
+                _owner: self._owner.clone(),
+            })
         }
     }
 
@@ -252,6 +289,15 @@ impl SertypeHandle {
         qos: Option<&Qos>,
     ) -> DdsResult<UntypedTopic> {
         self.clone_ref()?.create_topic(participant, name, qos)
+    }
+}
+
+impl Drop for SertypeHandle {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            // SAFETY: `self.ptr` owns a CycloneDDS sertype reference acquired in `from_raw`.
+            unsafe { ddsi_sertype_unref(self.ptr) };
+        }
     }
 }
 
@@ -499,6 +545,25 @@ impl TypeInfo {
         Self { ptr }
     }
 
+    /// Duplicate a borrowed `dds_typeinfo_t` pointer (such as the one returned
+    /// by `dds_builtintopic_get_endpoint_type_info`) into an owned [`TypeInfo`]
+    /// that can safely call `dds_free_typeinfo` on drop without double-freeing
+    /// the endpoint QoS.
+    pub(crate) fn from_borrowed(ptr: *const dds_typeinfo_t) -> DdsResult<Self> {
+        if ptr.is_null() {
+            return Err(DdsError::Other(
+                "CycloneDDS returned null endpoint typeinfo".into(),
+            ));
+        }
+        // SAFETY: `ptr` is non-null and points to a valid `dds_typeinfo_t`
+        // borrowed from a live CycloneDDS endpoint for the duration of this call.
+        let dup = unsafe { ddsi_typeinfo_dup(ptr) };
+        if dup.is_null() {
+            return Err(DdsError::OutOfMemory);
+        }
+        Ok(Self { ptr: dup })
+    }
+
     pub(crate) fn from_entity(entity: dds_entity_t) -> DdsResult<Self> {
         let mut ptr = std::ptr::null_mut();
         unsafe {
@@ -719,6 +784,9 @@ impl TypeObject {
         type_id: *const dds_typeid_t,
         timeout: dds_duration_t,
     ) -> DdsResult<Self> {
+        if type_id.is_null() {
+            return Err(DdsError::BadParameter("type_id pointer is null".into()));
+        }
         let mut ptr = std::ptr::null_mut();
         unsafe {
             check(dds_get_typeobj(entity, type_id, timeout, &mut ptr))?;
@@ -859,14 +927,7 @@ impl MatchedEndpoint {
         unsafe {
             check(dds_builtintopic_get_endpoint_type_info(self.ptr, &mut ptr))?;
         }
-        if ptr.is_null() {
-            return Err(DdsError::Other(
-                "CycloneDDS returned null endpoint typeinfo".into(),
-            ));
-        }
-        Ok(TypeInfo {
-            ptr: ptr.cast_mut(),
-        })
+        TypeInfo::from_borrowed(ptr)
     }
 
     pub fn minimal_type_object(
