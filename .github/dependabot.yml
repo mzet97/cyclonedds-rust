@@ -32,3 +32,6 @@ updates:
           - "dtolnay/*"
           - "Swatinem/*"
           - "taiki-e/*"
+      codeql:
+        patterns:
+          - "github/codeql-action*"
