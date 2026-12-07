@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-07
+
+### Changed
+
+- **CI & release toolchain updates:**
+  - Bump `github/codeql-action/init` and `github/codeql-action/analyze` as a
+    pair from `4.39.0` to `4.39.5` (superseding #93 and #95), and add a
+    `codeql` dependency group in `.github/dependabot.yml` so future updates
+    stay paired automatically.
+  - Bump `taiki-e/install-action` and `actions/setup-node` (#92).
+  - Bump `lukka/get-cmake` from `4.4.2` to `4.5.1` (#94).
+  - Bump `anchore/sbom-action/download-syft` from `0.24.3` to `0.24.4` (#96).
+- **Documentation:** update supported version table in `SECURITY.md` to `3.1.2`.
+
 ## [3.1.1] - 2026-12-07
 
 ### Security
