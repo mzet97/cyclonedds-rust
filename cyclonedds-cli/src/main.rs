@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use cyclonedds::{
-    cdr_to_dynamic_data, discover_type_from_type_info, dynamic_data_to_cdr, BuiltinEndpointSample,
+    cdr_to_dynamic_data, discover_type_from_type_info, write_dynamic_data, BuiltinEndpointSample,
     BuiltinParticipantSample, DataReader, DataWriter, DdsEntity, DdsTypeDerive as DdsType,
     DomainParticipant, DynamicData, Publisher, QosBuilder, Reliability, Subscriber, WaitSet,
     STATUS_DATA_AVAILABLE,
@@ -849,19 +849,18 @@ fn cmd_bridge(
                 &discovered.type_schema,
                 &discovered.topic_descriptor,
             ) {
-                Ok(data) => match dynamic_data_to_cdr(&data, &discovered.topic_descriptor) {
-                    Ok(cdr_out) => {
-                        unsafe {
-                            let _ = cyclonedds_rust_sys::dds_write(
-                                writer_entity,
-                                cdr_out.as_ptr() as *const std::ffi::c_void,
-                            );
+                Ok(data) => {
+                    // SAFETY: `writer_entity` was created from `discovered.topic_descriptor`.
+                    match unsafe {
+                        write_dynamic_data(writer_entity, &data, &discovered.topic_descriptor)
+                    } {
+                        Ok(()) => {
+                            bridged += 1;
+                            println!("[bridge {}] {} -> {}", bridged, src_topic, dst_topic);
                         }
-                        bridged += 1;
-                        println!("[bridge {}] {} -> {}", bridged, src_topic, dst_topic);
+                        Err(e) => println!("[bridge] write error: {:?}", e),
                     }
-                    Err(e) => println!("[bridge] serialize error: {:?}", e),
-                },
+                }
                 Err(e) => println!("[bridge] deserialize error: {:?}", e),
             }
         }
@@ -1575,7 +1574,12 @@ fn cmd_publish(
     rate: Option<u64>,
 ) -> cyclonedds::DdsResult<()> {
     let (count, delay_ms) = if let Some(hz) = rate {
-        (0, 1000 / hz) // 0 = unlimited count
+        if hz == 0 {
+            return Err(cyclonedds::DdsError::BadParameter(
+                "--rate must be greater than 0".into(),
+            ));
+        }
+        (0, (1000 / hz).max(1)) // 0 = unlimited count
     } else {
         (count, delay_ms)
     };
@@ -1631,7 +1635,6 @@ fn cmd_publish(
             .map_err(|e| cyclonedds::DdsError::BadParameter(format!("invalid JSON: {}", e)))?;
         let dyn_value = json_to_dynamic_value(&json_value, &discovered.type_schema)?;
         let data = DynamicData::from_value(&discovered.type_schema, dyn_value)?;
-        let cdr = dynamic_data_to_cdr(&data, &discovered.topic_descriptor)?;
 
         let unlimited = count == 0;
         let prefix = if unlimited {
@@ -1645,12 +1648,8 @@ fn cmd_publish(
         );
         let mut i = 0;
         while unlimited || i < count {
-            unsafe {
-                let _ = cyclonedds_rust_sys::dds_write(
-                    writer_entity,
-                    cdr.as_ptr() as *const std::ffi::c_void,
-                );
-            }
+            // SAFETY: `writer_entity` was created from `discovered.topic_descriptor`.
+            unsafe { write_dynamic_data(writer_entity, &data, &discovered.topic_descriptor) }?;
             println!("Published JSON message [{}]", i);
             if delay_ms > 0 {
                 std::thread::sleep(Duration::from_millis(delay_ms));
@@ -1659,6 +1658,21 @@ fn cmd_publish(
         }
     } else {
         let payload = message.unwrap_or_else(|| "Hello from cyclonedds-cli".to_string());
+        let string_field = match &discovered.type_schema {
+            cyclonedds::DynamicTypeSchema::Struct { fields, .. } => fields
+                .iter()
+                .find(|f| matches!(f.value, cyclonedds::DynamicTypeSchema::String { .. }))
+                .map(|f| f.name.clone()),
+            _ => None,
+        };
+        let Some(field_name) = string_field else {
+            unsafe {
+                cyclonedds_rust_sys::dds_delete(writer_entity);
+            }
+            return Err(cyclonedds::DdsError::BadParameter(
+                "topic type has no string field; use --json to publish structured samples".into(),
+            ));
+        };
         let unlimited = count == 0;
         let prefix = if unlimited {
             String::new()
@@ -1666,20 +1680,17 @@ fn cmd_publish(
             format!("{} ", count)
         };
         println!(
-            "Publishing {}string message(s) to '{}'...",
-            prefix, topic_name
+            "Publishing {}string message(s) to '{}' (field '{}')...",
+            prefix, topic_name, field_name
         );
         let mut i = 0;
         while unlimited || i < count {
             let msg = format!("{} [{}]", payload, i);
-            let c_msg = std::ffi::CString::new(msg).unwrap();
-            unsafe {
-                let _ = cyclonedds_rust_sys::dds_write(
-                    writer_entity,
-                    c_msg.as_ptr() as *const std::ffi::c_void,
-                );
-            }
-            println!("Published: {}", c_msg.to_string_lossy());
+            let mut data = DynamicData::new(&discovered.type_schema);
+            data.set_string(&field_name, &msg)?;
+            // SAFETY: `writer_entity` was created from `discovered.topic_descriptor`.
+            unsafe { write_dynamic_data(writer_entity, &data, &discovered.topic_descriptor) }?;
+            println!("Published: {}", msg);
             if delay_ms > 0 {
                 std::thread::sleep(Duration::from_millis(delay_ms));
             }
@@ -1812,12 +1823,11 @@ fn cmd_echo(topic_name: &str, domain_id: u32, max_samples: usize) -> cyclonedds:
                 Ok(data) => {
                     received += 1;
                     println!("[echo {}] {:?}", received, data);
-                    let cdr = dynamic_data_to_cdr(&data, &discovered.topic_descriptor)?;
-                    unsafe {
-                        let _ = cyclonedds_rust_sys::dds_write(
-                            writer_entity,
-                            cdr.as_ptr() as *const std::ffi::c_void,
-                        );
+                    // SAFETY: `writer_entity` was created from `discovered.topic_descriptor`.
+                    if let Err(e) = unsafe {
+                        write_dynamic_data(writer_entity, &data, &discovered.topic_descriptor)
+                    } {
+                        println!("[echo {}] <write error: {:?}>", received, e);
                     }
                 }
                 Err(e) => println!("[echo {}] <decode error: {:?}>", received, e),
@@ -2043,14 +2053,9 @@ fn cmd_replay(
     for (i, val) in values.iter().enumerate() {
         let dyn_value = json_to_dynamic_value(val, &discovered.type_schema)?;
         let data = DynamicData::from_value(&discovered.type_schema, dyn_value)?;
-        let cdr = dynamic_data_to_cdr(&data, &discovered.topic_descriptor)?;
 
-        unsafe {
-            let _ = cyclonedds_rust_sys::dds_write(
-                writer_entity,
-                cdr.as_ptr() as *const std::ffi::c_void,
-            );
-        }
+        // SAFETY: `writer_entity` was created from `discovered.topic_descriptor`.
+        unsafe { write_dynamic_data(writer_entity, &data, &discovered.topic_descriptor) }?;
         println!("Replayed sample [{}]", i);
         if delay_ms > 0 {
             std::thread::sleep(Duration::from_millis(delay_ms));
@@ -2459,7 +2464,7 @@ fn cmd_metrics(topic_name: &str, domain_id: u32, max_samples: usize) -> cycloned
         let mut intervals: Vec<u64> = sample_times.windows(2).map(|w| w[1] - w[0]).collect();
         intervals.sort();
         let p50 = intervals[intervals.len() / 2];
-        let p99 = intervals[intervals.len() * 99 / 100.min(intervals.len() - 1)];
+        let p99 = intervals[(intervals.len() * 99 / 100).min(intervals.len() - 1)];
         println!("# HELP dds_topic_latency_ns Inter-message latency in nanoseconds");
         println!("# TYPE dds_topic_latency_ns summary");
         println!(
