@@ -60,6 +60,10 @@ impl DdsString {
         self.ptr.is_null()
     }
 
+    /// The string as a C pointer, valid for as long as the `DdsString` is.
+    ///
+    /// Read-only: writing through it is undefined, as it is through the
+    /// pointer [`std::ffi::CString::as_ptr`] returns.
     pub fn as_ptr(&self) -> *const c_char {
         self.ptr.cast_const()
     }
@@ -139,5 +143,8 @@ impl TryFrom<String> for DdsString {
     }
 }
 
+// SAFETY: the string owns its buffer (`dds_string_dup`, freed in `Drop`),
+// so moving it moves the only owner. Sharing it is sound under the
+// contract of `as_ptr`: the pointer is read-only.
 unsafe impl Send for DdsString {}
 unsafe impl Sync for DdsString {}

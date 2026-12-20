@@ -197,6 +197,10 @@ impl<T> Drop for DdsSequence<T> {
     }
 }
 
+// SAFETY: the sequence owns its buffer, allocated through `dds_alloc` and
+// freed in `Drop`, and lends it out only as a shared slice. Moving the
+// sequence moves the only owner, which `T: Send` makes sound; sharing it
+// lends `&[T]`, which `T: Sync` makes sound.
 unsafe impl<T: Send> Send for DdsSequence<T> {}
 unsafe impl<T: Sync> Sync for DdsSequence<T> {}
 
@@ -425,6 +429,10 @@ impl<T, const N: usize> Drop for DdsBoundedSequence<T, N> {
     }
 }
 
+// SAFETY: the sequence owns its buffer, allocated through `dds_alloc` and
+// freed in `Drop`, and lends it out only as a shared slice. Moving the
+// sequence moves the only owner, which `T: Send` makes sound; sharing it
+// lends `&[T]`, which `T: Sync` makes sound.
 unsafe impl<T: Send, const N: usize> Send for DdsBoundedSequence<T, N> {}
 unsafe impl<T: Sync, const N: usize> Sync for DdsBoundedSequence<T, N> {}
 

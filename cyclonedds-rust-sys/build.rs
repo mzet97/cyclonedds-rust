@@ -560,6 +560,24 @@ int main(void) {
     printf("pub const PROBE_PUBLICATION_MATCHED_SIZE: usize = %zu;\n", sizeof(dds_publication_matched_status_t));
     printf("pub const PROBE_SUBSCRIPTION_MATCHED_SIZE: usize = %zu;\n", sizeof(dds_subscription_matched_status_t));
 
+    /* Built-in topic samples. cyclonedds/src/builtin.rs mirrors these three by
+       hand and reads the samples CycloneDDS hands out through the mirrors. */
+    printf("pub const PROBE_BUILTINTOPIC_PARTICIPANT_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_participant_t));
+    printf("pub const PROBE_OFF_BUILTIN_PARTICIPANT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_participant_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_PARTICIPANT_QOS: usize = %zu;\n", offsetof(dds_builtintopic_participant_t, qos));
+    printf("pub const PROBE_BUILTINTOPIC_TOPIC_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_topic_t));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_KEY: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_TOPIC_NAME: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, topic_name));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_TYPE_NAME: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, type_name));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_QOS: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, qos));
+    printf("pub const PROBE_BUILTINTOPIC_ENDPOINT_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_endpoint_t));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, participant_key));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_INSTANCE_HANDLE: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, participant_instance_handle));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_TOPIC_NAME: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, topic_name));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_TYPE_NAME: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, type_name));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_QOS: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, qos));
+
     return 0;
 }
 "#;

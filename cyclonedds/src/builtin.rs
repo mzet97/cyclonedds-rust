@@ -22,12 +22,69 @@ fn dup_cstr(ptr: *const c_char) -> *mut c_char {
     }
 }
 
+/// Ties a hand-written mirror of a CycloneDDS sample to the struct it mirrors.
+///
+/// The reader hands the samples of the built-in topics out laid out as the C
+/// structs, and `clone_out` reads them through the mirrors below. The bindings
+/// carry the C layouts; `cyclonedds-rust-sys` ties those to the headers the
+/// library was built from.
+macro_rules! mirror_of {
+    ($mirror:ty => $c:ty { $($field:ident),+ $(,)? }) => {
+        const _: () = {
+            assert!(
+                std::mem::size_of::<$mirror>() == std::mem::size_of::<$c>(),
+                concat!(stringify!($mirror), " must have the size of ", stringify!($c))
+            );
+            assert!(
+                std::mem::align_of::<$mirror>() == std::mem::align_of::<$c>(),
+                concat!(
+                    stringify!($mirror),
+                    " must have the alignment of ",
+                    stringify!($c)
+                )
+            );
+            $(
+                assert!(
+                    std::mem::offset_of!($mirror, $field)
+                        == std::mem::offset_of!($c, $field),
+                    concat!(
+                        stringify!($mirror),
+                        ".",
+                        stringify!($field),
+                        " must sit where it does in ",
+                        stringify!($c)
+                    )
+                );
+            )+
+        };
+    };
+}
+
+mirror_of!(BuiltinParticipantSample => dds_builtintopic_participant_t { key, qos });
+mirror_of!(
+    BuiltinTopicSample => dds_builtintopic_topic_t { key, topic_name, type_name, qos }
+);
+mirror_of!(
+    BuiltinEndpointSample => dds_builtintopic_endpoint_t {
+        key,
+        participant_key,
+        participant_instance_handle,
+        topic_name,
+        type_name,
+        qos,
+    }
+);
+
 #[repr(C)]
 pub struct BuiltinParticipantSample {
     key: dds_guid_t,
     qos: *mut dds_qos_t,
 }
 
+// SAFETY: the sample owns everything its pointer refers to: `Clone`
+// duplicates the QoS and `Drop` deletes it. No accessor lends the pointer
+// out. Moving the sample moves its only owner, and CycloneDDS frees from
+// any thread.
 unsafe impl Send for BuiltinParticipantSample {}
 
 impl BuiltinParticipantSample {
@@ -111,6 +168,10 @@ pub struct BuiltinTopicSample {
     qos: *mut dds_qos_t,
 }
 
+// SAFETY: the sample owns everything its pointers refer to: `Clone`
+// duplicates the strings and the QoS, and `Drop` frees them. No accessor
+// lends a pointer out. Moving the sample moves its only owner, and
+// CycloneDDS frees from any thread.
 unsafe impl Send for BuiltinTopicSample {}
 
 impl BuiltinTopicSample {
@@ -316,6 +377,11 @@ pub struct BuiltinEndpointSample {
     qos: *mut dds_qos_t,
 }
 
+// SAFETY: the sample owns everything its pointers refer to: `Clone`
+// duplicates the strings and the QoS, and `Drop` frees them. The one
+// pointer handed out, `as_native_ptr`, is private and goes to
+// `dds_builtintopic_get_endpoint_type_info`, which only reads. Moving the
+// sample moves its only owner, and CycloneDDS frees from any thread.
 unsafe impl Send for BuiltinEndpointSample {}
 
 impl BuiltinEndpointSample {
