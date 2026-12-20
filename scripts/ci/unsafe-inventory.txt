@@ -32,7 +32,7 @@
 19 cyclonedds/src/dynamic_type.rs
 29 cyclonedds/src/entity.rs
 8 cyclonedds/src/listener.rs
-5 cyclonedds/src/log.rs
+7 cyclonedds/src/log.rs
 1 cyclonedds/src/no_std_types.rs
 11 cyclonedds/src/participant.rs
 9 cyclonedds/src/publisher.rs
