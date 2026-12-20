@@ -389,8 +389,10 @@ impl DomainParticipant {
             }
 
             // Extract DynamicValue from the native buffer
+            // A sample `dds_take` hands out has the descriptor's size.
             let value = crate::type_discovery::read_value_from_native_public(
                 samples[i] as *mut u8,
+                descriptor.size() as usize,
                 &schema,
                 descriptor.ops(),
                 0,

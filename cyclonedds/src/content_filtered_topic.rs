@@ -40,13 +40,17 @@ unsafe extern "C" fn trampoline_filter_sample_arg<T: DdsType + 'static>(
     sample: *const c_void,
     arg: *mut c_void,
 ) -> bool {
+    // No sample, or no filter to run on it, means no way to tell it apart
+    // from the ones the filter holds back: excluded, like a panic or a
+    // sample that cannot be decoded below. Passing it through published
+    // whatever came in unfiltered.
     if arg.is_null() || sample.is_null() {
-        return true; // pass through when we cannot filter
+        return false;
     }
     let fa: &FilterArg<T> = &*(arg as *const FilterArg<T>);
     // Verify the TypeId matches to catch misuse early.
     if fa.type_id != std::any::TypeId::of::<T>() {
-        return true;
+        return false;
     }
 
     // Panic barrier. CycloneDDS calls this from its own thread, and a panic
@@ -525,5 +529,48 @@ impl<T: DdsType + 'static> TopicParameterizedFilterExt<T> for Topic<T> {
         })?;
 
         Ok((cft, params))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(C)]
+    struct Probe {
+        value: i32,
+    }
+
+    unsafe impl DdsType for Probe {
+        type Native = Self;
+
+        fn type_name() -> &'static str {
+            "FilterProbe"
+        }
+
+        fn ops() -> Vec<u32> {
+            crate::topic::adr(crate::topic::TYPE_4BY | crate::topic::OP_FLAG_SGN, 0)
+        }
+    }
+
+    #[test]
+    fn a_filter_it_cannot_run_excludes_the_sample() {
+        // No sample, or no filter to run on it: excluded, like a panic or a
+        // sample that cannot be decoded. Both used to pass the sample through.
+        let arg = FilterArg::<Probe> {
+            type_id: std::any::TypeId::of::<Probe>(),
+            filter: Box::new(|_| true),
+        };
+        // SAFETY: the null pointers are the cases under test; the trampoline
+        // returns before it dereferences either.
+        let no_sample = unsafe {
+            trampoline_filter_sample_arg::<Probe>(std::ptr::null(), std::ptr::null_mut())
+        };
+        // SAFETY: `arg` is a live `FilterArg<Probe>`.
+        let no_filter = unsafe {
+            trampoline_filter_sample_arg::<Probe>(std::ptr::null(), &arg as *const _ as *mut c_void)
+        };
+        assert!(!no_sample);
+        assert!(!no_filter);
     }
 }
