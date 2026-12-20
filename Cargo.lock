@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "cyclonedds-src"
-version = "1.0.2"
+version = "1.0.3"
 
 [[package]]
 name = "cyclonedds-test-suite"

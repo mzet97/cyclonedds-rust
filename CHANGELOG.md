@@ -80,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`cyclonedds-src` 1.0.3.** The CycloneDDS bundled in the repository has been
+  11.0.1 since `98aae32`, under the version that was already on crates.io
+  with 11.0.0. A published `cyclonedds-rust-sys` therefore built 11.0.0, which
+  is not what CI tests. `cyclonedds-rust-sys` 1.2.3 requires `cyclonedds-src`
+  1.0.3; publish it first.
 - `DdsError::is_transient` is `false` for `ReturnCode(_)` and `OutOfMemory`.
   Code that retried on them fails faster on errors that repeat.
 - `DdsType::ops` need not end in `OP_RTS`.

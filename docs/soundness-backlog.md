@@ -481,6 +481,12 @@ hard way.
 **Still open for the owner:** aligning the two, by bumping `cyclonedds-src` to
 11.0.1 as part of a release. Until then the warning is the safeguard.
 
+**`3.1.3`.** The source was aligned in `98aae32` (the path crate bundles
+11.0.1) and `cyclonedds-src` is 1.0.3 now, so a published `cyclonedds-rust-sys`
+builds the 11.0.1 that CI tests. It has to be published before the sys crate.
+Until 1.0.3 is on crates.io, a published build resolves to 1.0.2 and to
+CycloneDDS 11.0.0.
+
 ---
 
 ## Execution order
