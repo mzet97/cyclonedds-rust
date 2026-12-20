@@ -40,7 +40,7 @@
 4 cyclonedds/src/qos_provider.rs
 16 cyclonedds/src/reader.rs
 3 cyclonedds/src/sample.rs
-20 cyclonedds/src/sequence.rs
+31 cyclonedds/src/sequence.rs
 2 cyclonedds/src/serde_sample.rs
 11 cyclonedds/src/serialization.rs
 9 cyclonedds/src/statistics.rs
