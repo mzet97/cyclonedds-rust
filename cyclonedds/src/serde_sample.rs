@@ -91,17 +91,32 @@ pub struct SerdeSample<T> {
     _marker: std::marker::PhantomData<T>,
 }
 
+/// Largest encoding a [`SerdeSample`] carries. A sample that does not fit is
+/// refused by [`SerdeSample::new`].
+const PAYLOAD_CAP: usize = 4096;
+
 impl<T> SerdeSample<T> {
     /// Create a `SerdeSample` from a serializable value.
+    ///
+    /// The encoding has to fit in 4096 bytes; a value that encodes to more
+    /// is an error.
     pub fn new(value: &T) -> DdsResult<Self>
     where
         T: serde::Serialize,
     {
-        let payload = postcard::to_vec::<T, 4096>(value).map_err(|e| {
+        let payload = postcard::to_allocvec(value).map_err(|e| {
             crate::DdsError::BadParameter(format!("serde serialization failed: {}", e))
         })?;
+        if payload.len() > PAYLOAD_CAP {
+            // The error `postcard::to_vec` returned for the same sample when
+            // it serialized into a buffer of this size.
+            return Err(crate::DdsError::BadParameter(format!(
+                "serde serialization failed: {}",
+                postcard::Error::SerializeBufferFull
+            )));
+        }
         Ok(SerdeSample {
-            payload: payload.to_vec(),
+            payload,
             _marker: std::marker::PhantomData,
         })
     }
@@ -192,5 +207,45 @@ where
             payload: crate::DdsSequence::from_slice(&self.payload)?,
         };
         Ok(arena.hold(native).cast())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sample_is_refused_once_its_encoding_does_not_fit() {
+        // A `Vec<u8>` encodes as its length, two bytes at these sizes, and its
+        // bytes.
+        let fits = vec![0u8; PAYLOAD_CAP - 2];
+        let one_over = vec![0u8; PAYLOAD_CAP - 1];
+
+        let sample = SerdeSample::new(&fits).expect("an encoding of exactly the cap fits");
+        assert_eq!(sample.as_bytes().len(), PAYLOAD_CAP);
+
+        let err = SerdeSample::new(&one_over).expect_err("one byte over the cap");
+        assert!(matches!(err, crate::DdsError::BadParameter(_)), "{err:?}");
+        assert!(
+            err.to_string().contains("serde serialization failed"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_sample_round_trips() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Message {
+            id: u32,
+            text: String,
+        }
+        let value = Message {
+            id: 7,
+            text: "hello".to_string(),
+        };
+
+        let sample = SerdeSample::new(&value).expect("a small sample fits");
+
+        assert_eq!(sample.deserialize().expect("it decodes"), value);
     }
 }
