@@ -74,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a free block under the allocations still live above it. `read_next` and
   `take_next` warm up with one batch out of the measurement now, as the batch
   phase already did; the measured growth is 64 KiB on Linux.
+- **Generated code passes clippy.** Each item `cyclonedds-build` generates
+  allows `clippy::all`. In the `from_dynamic_value` of a sequence the element
+  conversion is a closure that is only a call, and `clippy::redundant_closure`
+  failed the `-D warnings` build of the crate that `include!`s the file -- 30
+  errors in one such crate, which had to allow the lint by hand. The two clippy
+  lints the items allowed before are part of the group.
 
 ### Added
 

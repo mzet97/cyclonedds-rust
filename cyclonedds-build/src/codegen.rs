@@ -17,8 +17,11 @@ use crate::CompileOptions;
 /// Outer allow applied to each generated item so the file can be `include!`d.
 ///
 /// A crate-level `#![allow(...)]` cannot be `include!`d into a module, so the
-/// allow is attached to each item instead.
-const ITEM_ALLOW: &str = "#[allow(dead_code, non_camel_case_types, non_snake_case, clippy::deref_addrof, clippy::needless_borrow)]\n";
+/// allow is attached to each item instead. `clippy::all` is in it because the
+/// consumer does not write this file and cannot edit it: a closure that is
+/// only a call, or a lint that lands in a new clippy, must not fail its
+/// `-D warnings` build.
+const ITEM_ALLOW: &str = "#[allow(dead_code, non_camel_case_types, non_snake_case, clippy::all)]\n";
 
 /// A resolved IDL type: the snake_case Rust module path plus the type name.
 struct TargetInfo {
@@ -1418,6 +1421,31 @@ mod tests {
             "{code}"
         );
         assert!(code.contains("DynamicValue::Null"), "{code}");
+    }
+
+    #[test]
+    fn test_generated_items_allow_clippy() {
+        // A sequence of a generated type is where `from_dynamic_value` maps a
+        // closure that is only a call: `clippy::redundant_closure` on code the
+        // consumer cannot edit, in a file it `include!`s.
+        let code = gen(r#"
+            module m {
+                enum Color { Red, Green };
+                struct Palette { sequence<Color> colors; };
+            };
+        "#);
+        assert!(
+            code.contains(
+                ".map(|__value| <Color as cyclonedds::DdsFieldMetadata>::from_dynamic_value(__value))"
+            ),
+            "{code}"
+        );
+        assert!(
+            code.contains(
+                "#[allow(dead_code, non_camel_case_types, non_snake_case, clippy::all)]\npub mod "
+            ),
+            "{code}"
+        );
     }
 
     #[test]
