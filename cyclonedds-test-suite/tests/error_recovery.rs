@@ -4,8 +4,13 @@ use cyclonedds::{DdsEntity, DdsError, DomainParticipant};
 fn error_is_transient_detects_recoverable_errors() {
     assert!(DdsError::Timeout.is_transient());
     assert!(DdsError::OutOfResources.is_transient());
-    assert!(DdsError::OutOfMemory.is_transient());
-    assert!(DdsError::ReturnCode(-99).is_transient());
+    // `OutOfMemory` is this crate's own, for a `len × size` overflow, and it
+    // repeats. A `ReturnCode(_)` says nothing about the cause, and in
+    // `dds_write` the causes mostly do not clear; `new_with_retry` adds
+    // `ReturnCode(-1)` for itself, which is how `ddsi_init` reports a taken
+    // port.
+    assert!(!DdsError::OutOfMemory.is_transient());
+    assert!(!DdsError::ReturnCode(-99).is_transient());
     assert!(!DdsError::BadParameter("x".into()).is_transient());
     assert!(!DdsError::AlreadyDeleted.is_transient());
     assert!(!DdsError::PreconditionNotMet("x".into()).is_transient());

@@ -279,7 +279,8 @@ impl DynamicTypeBuilder {
     /// `DDS_DYNAMIC_BITSET`). The constructor is kept so the API tracks the
     /// XTypes kinds and starts working if the C side implements it; until then
     /// there is nothing to call it for. Until `From<i32>` was corrected this
-    /// surfaced as `OutOfMemory`, which `is_transient()` reports as retryable.
+    /// surfaced as `OutOfMemory`, which `is_transient()` took for retryable
+    /// until 3.1.3.
     pub fn map(
         name: impl Into<String>,
         key_element_type: DynamicTypeSpec,
