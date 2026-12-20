@@ -63,7 +63,7 @@ impl DdsString {
     /// The string as a C pointer, valid for as long as the `DdsString` is.
     ///
     /// Read-only: writing through it is undefined, as it is through the
-    /// pointer [`std::ffi::CString::as_ptr`] returns.
+    /// pointer [`std::ffi::CStr::as_ptr`] returns.
     pub fn as_ptr(&self) -> *const c_char {
         self.ptr.cast_const()
     }
