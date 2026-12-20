@@ -1,60 +1,62 @@
-1 cyclonedds-bench/benches/cdr.rs
-1 cyclonedds-bench/benches/conversions.rs
-66 cyclonedds-cli/src/main.rs
-7 cyclonedds-derive/src/lib.rs
-27 cyclonedds-rust-sys/src/lib.rs
-843 cyclonedds-rust-sys/src/prebuilt_bindings.rs
-1 cyclonedds-test-suite/examples/bench_latency.rs
-1 cyclonedds-test-suite/examples/interop_pub.rs
-1 cyclonedds-test-suite/examples/interop_sub.rs
-2 cyclonedds-test-suite/src/lib.rs
-8 cyclonedds-test-suite/tests/alloc_budget.rs
-4 cyclonedds-test-suite/tests/clone_out_invalid_pointer.rs
-1 cyclonedds-test-suite/tests/dynamic_cdr_roundtrip.rs
-4 cyclonedds-test-suite/tests/optional_composite.rs
-1 cyclonedds-test-suite/tests/parent_ownership.rs
-1 cyclonedds-test-suite/tests/parse_type_walk.rs
-3 cyclonedds-test-suite/tests/soundness_audit_regressions.rs
-6 cyclonedds-test-suite/tests/topic_filter_lifecycle.rs
-4 cyclonedds-test-suite/tests/union_unknown_discriminator.rs
-14 cyclonedds-test-suite/tests/write_loan.rs
-1 cyclonedds-test-suite/tests/write_loan_async.rs
-1 cyclonedds/examples/no_std_types.rs
-1 cyclonedds/examples/pub.rs
-1 cyclonedds/examples/pub_keyed.rs
-1 cyclonedds/examples/pub_qos.rs
-1 cyclonedds/examples/sub.rs
-1 cyclonedds/examples/sub_async.rs
-1 cyclonedds/examples/sub_qos.rs
-5 cyclonedds/src/async.rs
-27 cyclonedds/src/builtin.rs
-18 cyclonedds/src/content_filtered_topic.rs
-19 cyclonedds/src/dynamic_type.rs
-29 cyclonedds/src/entity.rs
-8 cyclonedds/src/listener.rs
-7 cyclonedds/src/log.rs
-1 cyclonedds/src/no_std_types.rs
-11 cyclonedds/src/participant.rs
-9 cyclonedds/src/publisher.rs
-49 cyclonedds/src/qos.rs
-4 cyclonedds/src/qos_provider.rs
-16 cyclonedds/src/reader.rs
-3 cyclonedds/src/sample.rs
-31 cyclonedds/src/sequence.rs
-2 cyclonedds/src/serde_sample.rs
-11 cyclonedds/src/serialization.rs
-9 cyclonedds/src/statistics.rs
-11 cyclonedds/src/status.rs
-6 cyclonedds/src/string.rs
-8 cyclonedds/src/subscriber.rs
-13 cyclonedds/src/topic.rs
-34 cyclonedds/src/type_discovery.rs
-27 cyclonedds/src/waitset.rs
-31 cyclonedds/src/writer.rs
-67 cyclonedds/src/xtypes.rs
-2 cyclonedds/tests/integration_test.rs
-5 cyclonedds/tests/loan_unwind.rs
-2 cyclonedds/tests/topic_terminator.rs
-7 dds-demo-test/src/comprehensive_test.rs
-1 dds-wasm-bridge/src/lib.rs
-5 dds-wasm-bridge/tests/fd_exhaustion.rs
+# Baseline of scripts/ci/check-unsafe-contracts.sh. To change it, run
+#   scripts/ci/check-unsafe-contracts.sh --update
+# and read the diff of this file: it lists every change to unsafe code.
+#
+# operations undocumented uncaught ffi digest path
+1 0 0 0 14b2d4c156889c cyclonedds-bench/benches/conversions.rs
+1 0 0 0 2da38d812acb22 cyclonedds/src/no_std_types.rs
+1 0 0 0 32188aa3aa17f9 dds-wasm-bridge/src/lib.rs
+1 1 0 0 058d72c1f4d534 cyclonedds-test-suite/examples/bench_latency.rs
+1 1 0 0 1b9fcff240d4fe cyclonedds/examples/pub.rs
+1 1 0 0 1b9fcff240d4fe cyclonedds/examples/pub_qos.rs
+1 1 0 0 1b9fcff240d4fe cyclonedds/examples/sub.rs
+1 1 0 0 1b9fcff240d4fe cyclonedds/examples/sub_async.rs
+1 1 0 0 1b9fcff240d4fe cyclonedds/examples/sub_qos.rs
+1 1 0 0 2ee706000d3b1b cyclonedds-test-suite/examples/interop_pub.rs
+1 1 0 0 2ee706000d3b1b cyclonedds-test-suite/examples/interop_sub.rs
+1 1 0 0 2fb980931ed311 cyclonedds/examples/pub_keyed.rs
+1 1 0 0 3179a870ed6cc0 cyclonedds/examples/no_std_types.rs
+1 1 0 0 3d1355f39fe2be cyclonedds-bench/benches/cdr.rs
+1 1 0 0 3d1355f39fe2be cyclonedds-test-suite/tests/write_loan_async.rs
+11 10 0 0 174c91233b995f cyclonedds/src/serialization.rs
+11 11 0 0 091c9a704d150a cyclonedds/src/status.rs
+11 11 0 0 1fa59be37e3b83 cyclonedds/src/participant.rs
+13 6 0 0 360c75232c3a52 cyclonedds/src/topic.rs
+14 14 0 0 0df1c081bbf5ba cyclonedds-test-suite/tests/write_loan.rs
+16 13 0 0 2294e221969502 cyclonedds/src/reader.rs
+18 12 0 0 13661c61aa3c54 cyclonedds/src/content_filtered_topic.rs
+19 18 0 0 271d78e2ef2398 cyclonedds/src/dynamic_type.rs
+2 2 0 0 026e41c092b6c2 cyclonedds/src/serde_sample.rs
+2 2 0 0 0490af52ed8a9d cyclonedds-test-suite/src/lib.rs
+2 2 0 0 0e146cd0414c3e cyclonedds/tests/integration_test.rs
+2 2 0 0 19be4e502da210 cyclonedds/tests/topic_terminator.rs
+27 21 0 23 2a0520236347e5 cyclonedds-rust-sys/src/lib.rs
+27 23 0 0 17daa78065eb79 cyclonedds/src/waitset.rs
+27 24 0 0 06b66a539188de cyclonedds/src/builtin.rs
+28 26 0 0 1ba6757027e492 cyclonedds/src/entity.rs
+3 1 0 0 1794d49317c36c cyclonedds-test-suite/tests/soundness_audit_regressions.rs
+3 2 0 0 14af5f935653df cyclonedds-test-suite/tests/clone_out_invalid_pointer.rs
+3 3 0 0 07a3ef13e93b67 cyclonedds/src/sample.rs
+30 25 0 0 3e09b8c12eada0 cyclonedds/src/writer.rs
+31 17 0 0 0852e310a1c380 cyclonedds/src/sequence.rs
+34 2 0 0 07fddb737c1bfe cyclonedds/src/type_discovery.rs
+4 4 0 0 28742ba10d608a cyclonedds-test-suite/tests/optional_composite.rs
+4 4 0 0 2abc26f174628b cyclonedds/src/qos_provider.rs
+4 4 0 0 2bfd2b70a306f8 cyclonedds-test-suite/tests/union_unknown_discriminator.rs
+49 47 0 0 35ea0cf22f688a cyclonedds/src/qos.rs
+5 0 0 0 2a0860e16a8bdf dds-wasm-bridge/tests/fd_exhaustion.rs
+5 4 0 0 2a1da3f3ac5256 cyclonedds/src/async.rs
+5 5 0 4 3ccbded174d6f5 cyclonedds/tests/loan_unwind.rs
+6 3 0 0 29d2eb91ef8543 cyclonedds/src/string.rs
+6 4 0 0 2702ecf3c8de4d cyclonedds-test-suite/tests/topic_filter_lifecycle.rs
+66 61 0 0 0dbd50b0a28643 cyclonedds-cli/src/main.rs
+67 63 0 0 04e0cda39edd7f cyclonedds/src/xtypes.rs
+7 4 0 0 1428cf91b91460 dds-demo-test/src/comprehensive_test.rs
+7 5 0 0 198b1c836623c7 cyclonedds/src/log.rs
+7 7 0 0 05144de1550524 cyclonedds-derive/src/lib.rs
+8 2 0 0 12594011c8c60e cyclonedds-test-suite/tests/alloc_budget.rs
+8 5 2 0 38925420d55908 cyclonedds/src/listener.rs
+8 6 0 0 23fdb250f2c33e cyclonedds/src/subscriber.rs
+843 843 0 647 0a9d301300faaa cyclonedds-rust-sys/src/prebuilt_bindings.rs
+9 7 0 0 03695e10882ec9 cyclonedds/src/publisher.rs
+9 9 0 0 13b53bd32aad3b cyclonedds/src/statistics.rs

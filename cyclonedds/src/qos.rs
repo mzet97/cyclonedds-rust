@@ -721,7 +721,7 @@ pub struct Qos {
     ptr: *mut dds_qos_t,
 }
 
-// Segurança: o `Qos` é o único dono do `dds_qos_t` (liberado no `Drop`), e toda
+// SAFETY: o `Qos` é o único dono do `dds_qos_t` (liberado no `Drop`), e toda
 // mutação exige `&mut self` — `set_property`, `set_partition` e as demais, além
 // de `as_mut_ptr`, que é `pub(crate)`. Os métodos de leitura só expõem `*const`.
 // Logo não há mutação por trás de `&Qos`, que é o que `Sync` exige, e a posse
