@@ -22,6 +22,10 @@ all-features = true
 cyclonedds-src = { workspace = true }
 bindgen = { version = "0.72", optional = true }
 
+# `tests/build_script.rs` compiles `build.rs` as a module to run its unit tests.
+[dev-dependencies]
+cyclonedds-src = { workspace = true }
+
 [features]
 default = []
 internal-ops = []
