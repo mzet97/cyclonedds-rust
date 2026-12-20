@@ -12,6 +12,14 @@
 //! sample, so each sample of the type below is a 64 KiB loan: one leak per read
 //! is 64 to 125 MiB of growth per phase, against a few MiB of noise when the
 //! loan is returned.
+//!
+//! Noise that is not the loan's: returning a loan parks it in a cache the
+//! reader keeps until its next read completes (`m_heap_loan_cache`), so a
+//! batch of 256 is 16 MiB sitting there; and once CycloneDDS frees the loans,
+//! the allocator may keep the block -- on Linux glibc holds the 16 MiB of
+//! 64 KiB buffers as a free hole under the one loan still checked out, where
+//! the NT heap gives most of it back. Every destructive phase leaves its first
+//! batch out of the measurement, as the warm-up reads of phase 1 do.
 
 use cyclonedds::*;
 use futures_util::StreamExt;
@@ -266,6 +274,34 @@ impl Growth {
     }
 }
 
+/// A `*_next` phase: one batch out of the measurement, then the measured
+/// ones. Returns the growth of the measured batches and whether every
+/// measured call panicked.
+///
+/// The first batch is a warm-up for the same reason as in phase 4: the probe
+/// of `stack_unread` stacks BATCH loans, and the first `next` after it makes
+/// CycloneDDS free all but the one it hands out. glibc keeps those as a free
+/// block under that loan -- 16 MiB with 64 KiB samples -- until the process
+/// ends or `malloc_trim` runs; the batches that follow reuse the block.
+fn next_phase<R>(
+    writer: &DataWriter<Big>,
+    reader: &DataReader<Big>,
+    next: impl Fn() -> R,
+) -> (u64, bool) {
+    stack_unread(writer, reader, BATCH);
+    for _ in 0..BATCH {
+        let _ = panics(|| next());
+    }
+    let mut growth = Growth::start();
+    for _ in 0..QUEUED / BATCH {
+        stack_unread(writer, reader, BATCH);
+        for _ in 0..BATCH {
+            growth.expect_panic(|| next());
+        }
+    }
+    growth.finish()
+}
+
 #[test]
 fn clone_out_panic_returns_the_loan() {
     let participant = DomainParticipant::new(DOMAIN).unwrap();
@@ -320,24 +356,16 @@ fn clone_out_panic_returns_the_loan() {
     phases.push(("read", growth.finish()));
 
     // 2. `read_next()`: marks one sample per call as read.
-    let mut growth = Growth::start();
-    for _ in 0..QUEUED / BATCH {
-        stack_unread(&writer, &reader, BATCH);
-        for _ in 0..BATCH {
-            growth.expect_panic(|| reader.read_next());
-        }
-    }
-    phases.push(("read_next", growth.finish()));
+    phases.push((
+        "read_next",
+        next_phase(&writer, &reader, || reader.read_next()),
+    ));
 
     // 3. `take_next()`: removes one sample per call from the history.
-    let mut growth = Growth::start();
-    for _ in 0..QUEUED / BATCH {
-        stack_unread(&writer, &reader, BATCH);
-        for _ in 0..BATCH {
-            growth.expect_panic(|| reader.take_next());
-        }
-    }
-    phases.push(("take_next", growth.finish()));
+    phases.push((
+        "take_next",
+        next_phase(&writer, &reader, || reader.take_next()),
+    ));
 
     // 4. `take_async()`: batch of up to 256 samples, with the buffers on the
     //    stack. The first batch fills the loan cache and is not measured.

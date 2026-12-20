@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there on an unused parameter and on two functions nothing called. The OpenSSL
   directives are compiled where they are emitted and under test, and
   `CARGO_FEATURE_SECURITY` is read only where it is used.
+- **The loan test measured the allocator.** `loan_unwind` failed on Linux
+  against its own 16 MiB budget with the guard in place: after the probe stacks
+  256 loans, the first `read_next` frees 255 of them and glibc keeps the 16 MiB
+  as a free block under the allocations still live above it. `read_next` and
+  `take_next` warm up with one batch out of the measurement now, as the batch
+  phase already did; the measured growth is 64 KiB on Linux.
 
 ### Added
 
