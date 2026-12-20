@@ -1338,18 +1338,21 @@ impl Qos {
             if values.is_null() || n == 0 {
                 return Ok(Some(Vec::new()));
             }
-            let slice = std::slice::from_raw_parts(values, n as usize);
-            let collected: Vec<crate::DdsResult<DataRepresentation>> = slice
-                .iter()
-                .map(|value| match *value as u32 {
-                    x if x == DDS_DATA_REPRESENTATION_XCDR1 => Ok(DataRepresentation::Xcdr1),
-                    x if x == DDS_DATA_REPRESENTATION_XML => Ok(DataRepresentation::Xml),
-                    x if x == DDS_DATA_REPRESENTATION_XCDR2 => Ok(DataRepresentation::Xcdr2),
-                    other => Err(crate::DdsError::Other(format!(
-                        "unknown data representation id: {other}"
-                    ))),
-                })
-                .collect();
+            // The slice borrows the array: kept inside a block, it ends before
+            // the array is freed.
+            let collected: Vec<crate::DdsResult<DataRepresentation>> = {
+                std::slice::from_raw_parts(values, n as usize)
+                    .iter()
+                    .map(|value| match *value as u32 {
+                        x if x == DDS_DATA_REPRESENTATION_XCDR1 => Ok(DataRepresentation::Xcdr1),
+                        x if x == DDS_DATA_REPRESENTATION_XML => Ok(DataRepresentation::Xml),
+                        x if x == DDS_DATA_REPRESENTATION_XCDR2 => Ok(DataRepresentation::Xcdr2),
+                        other => Err(crate::DdsError::Other(format!(
+                            "unknown data representation id: {other}"
+                        ))),
+                    })
+                    .collect()
+            };
             // Free before propagating. Collecting straight into
             // `DdsResult<Vec<_>>` and applying `?` here skipped this call on the
             // error path, so a peer advertising an unknown representation id —
@@ -1372,22 +1375,27 @@ impl Qos {
             if values.is_null() || n == 0 {
                 return Ok(Some(Vec::new()));
             }
-            let slice = std::slice::from_raw_parts(values, n as usize);
-            let result = slice
-                .iter()
-                .map(|value| {
-                    if value.is_null() {
-                        String::new()
-                    } else {
-                        CStr::from_ptr(*value).to_string_lossy().into_owned()
+            // The slice borrows the array: kept inside a block, it ends before
+            // the array is freed.
+            let result = {
+                let slice = std::slice::from_raw_parts(values, n as usize);
+                let result = slice
+                    .iter()
+                    .map(|value| {
+                        if value.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr(*value).to_string_lossy().into_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                for value in slice {
+                    if !value.is_null() {
+                        dds_string_free(*value);
                     }
-                })
-                .collect::<Vec<_>>();
-            for value in slice {
-                if !value.is_null() {
-                    dds_string_free(*value);
                 }
-            }
+                result
+            };
             dds_free(values.cast());
             Ok(Some(result))
         }
@@ -1434,22 +1442,27 @@ impl Qos {
             if values.is_null() || n == 0 {
                 return Ok(Some(Vec::new()));
             }
-            let slice = std::slice::from_raw_parts(values, n as usize);
-            let result = slice
-                .iter()
-                .map(|value| {
-                    if value.is_null() {
-                        String::new()
-                    } else {
-                        CStr::from_ptr(*value).to_string_lossy().into_owned()
+            // The slice borrows the array: kept inside a block, it ends before
+            // the array is freed.
+            let result = {
+                let slice = std::slice::from_raw_parts(values, n as usize);
+                let result = slice
+                    .iter()
+                    .map(|value| {
+                        if value.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr(*value).to_string_lossy().into_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                for value in slice {
+                    if !value.is_null() {
+                        dds_string_free(*value);
                     }
-                })
-                .collect::<Vec<_>>();
-            for value in slice {
-                if !value.is_null() {
-                    dds_string_free(*value);
                 }
-            }
+                result
+            };
             dds_free(values.cast());
             Ok(Some(result))
         }
@@ -1500,22 +1513,27 @@ impl Qos {
             if names.is_null() || n == 0 {
                 return Ok(Some(Vec::new()));
             }
-            let slice = std::slice::from_raw_parts(names, n as usize);
-            let result = slice
-                .iter()
-                .map(|name| {
-                    if name.is_null() {
-                        String::new()
-                    } else {
-                        CStr::from_ptr(*name).to_string_lossy().into_owned()
+            // The slice borrows the array: kept inside a block, it ends before
+            // the array is freed.
+            let result = {
+                let slice = std::slice::from_raw_parts(names, n as usize);
+                let result = slice
+                    .iter()
+                    .map(|name| {
+                        if name.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr(*name).to_string_lossy().into_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                for name in slice {
+                    if !name.is_null() {
+                        dds_string_free(*name);
                     }
-                })
-                .collect::<Vec<_>>();
-            for name in slice {
-                if !name.is_null() {
-                    dds_string_free(*name);
                 }
-            }
+                result
+            };
             dds_free(names.cast());
             Ok(Some(result))
         }
@@ -1576,22 +1594,27 @@ impl Qos {
             if names.is_null() || n == 0 {
                 return Ok(Some(Vec::new()));
             }
-            let slice = std::slice::from_raw_parts(names, n as usize);
-            let result = slice
-                .iter()
-                .map(|name| {
-                    if name.is_null() {
-                        String::new()
-                    } else {
-                        CStr::from_ptr(*name).to_string_lossy().into_owned()
+            // The slice borrows the array: kept inside a block, it ends before
+            // the array is freed.
+            let result = {
+                let slice = std::slice::from_raw_parts(names, n as usize);
+                let result = slice
+                    .iter()
+                    .map(|name| {
+                        if name.is_null() {
+                            String::new()
+                        } else {
+                            CStr::from_ptr(*name).to_string_lossy().into_owned()
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                for name in slice {
+                    if !name.is_null() {
+                        dds_string_free(*name);
                     }
-                })
-                .collect::<Vec<_>>();
-            for name in slice {
-                if !name.is_null() {
-                    dds_string_free(*name);
                 }
-            }
+                result
+            };
             dds_free(names.cast());
             Ok(Some(result))
         }
