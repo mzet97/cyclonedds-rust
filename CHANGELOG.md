@@ -63,6 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   static build with `security` no longer rebuilds on every run, changing
   `security` does rebuild, and the static `ddsc` links OpenSSL on Windows. That
   last part is unit-tested, not built: see the soundness backlog.
+- **`cyclonedds-rust-sys` build script: clippy is clean away from Windows.**
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings` stopped
+  there on an unused parameter and on two functions nothing called. The OpenSSL
+  directives are compiled where they are emitted and under test, and
+  `CARGO_FEATURE_SECURITY` is read only where it is used.
 
 ### Added
 

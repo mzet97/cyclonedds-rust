@@ -64,7 +64,14 @@ fn main() {
             })
         }
     };
-    emit_link_info(&lib_dir, link_kind, &cyclonedds_build);
+    emit_link_info(&lib_dir, link_kind);
+    // With `security` the static `ddsc` carries OpenSSL's calls, on every
+    // platform (CMake links `ddsc` PUBLIC onto `security_openssl`). MSVC does
+    // not find the libraries under the names that work elsewhere.
+    #[cfg(target_os = "windows")]
+    if link_kind == "static" && env::var_os("CARGO_FEATURE_SECURITY").is_some() {
+        emit_openssl_link_info(&cyclonedds_build);
+    }
 
     println!("cargo:rerun-if-env-changed=CYCLONEDDS_SRC");
     println!("cargo:rerun-if-env-changed=CYCLONEDDS_BUILD");
@@ -101,16 +108,17 @@ fn main() {
     run_abi_probe(&cyclonedds_src, &cyclonedds_build, &out_dir);
 }
 
-fn emit_link_info(lib_dir: &Path, link_kind: &'static str, cyclonedds_build: &Path) {
+fn emit_link_info(lib_dir: &Path, link_kind: &'static str) {
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib={link_kind}=ddsc");
     if link_kind == "dylib" {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
     }
-    let security = env::var_os("CARGO_FEATURE_SECURITY").is_some();
     // Libs de sistema exigidas pelo CycloneDDS ao linkar ESTATICO (o .so ja as traz).
     if link_kind == "static" {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let security = env::var_os("CARGO_FEATURE_SECURITY").is_some();
         #[cfg(target_os = "linux")]
         {
             println!("cargo:rustc-link-lib=pthread");
@@ -129,13 +137,6 @@ fn emit_link_info(lib_dir: &Path, link_kind: &'static str, cyclonedds_build: &Pa
                 println!("cargo:rustc-link-lib=ssl");
                 println!("cargo:rustc-link-lib=crypto");
             }
-        }
-        // With `security` the static `ddsc` carries OpenSSL's calls, on every
-        // platform (CMake links `ddsc` PUBLIC onto `security_openssl`). MSVC
-        // does not find the libraries under the names that work elsewhere.
-        #[cfg(target_os = "windows")]
-        if security {
-            emit_openssl_link_info(cyclonedds_build);
         }
     }
     // Windows system libraries required by CycloneDDS
@@ -159,7 +160,10 @@ fn emit_openssl_link_info(cyclonedds_build: &Path) {
 }
 
 /// The `cargo:` link directives for OpenSSL, SSL first, then what OpenSSL
-/// itself takes from the system on Windows.
+/// itself takes from the system on Windows. Compiled where it is emitted, and
+/// under test, where `tests/build_script.rs` checks the directives on any
+/// platform.
+#[cfg(any(target_os = "windows", test))]
 fn openssl_link_directives(cyclonedds_build: &Path) -> Vec<String> {
     let libraries = openssl_libraries(cyclonedds_build);
     let mut directives = Vec::new();
@@ -189,6 +193,7 @@ fn openssl_link_directives(cyclonedds_build: &Path) -> Vec<String> {
 
 /// The OpenSSL libraries named in a CMake cache (`FindOpenSSL` leaves
 /// `OPENSSL_SSL_LIBRARY` and `OPENSSL_CRYPTO_LIBRARY` behind), SSL first.
+#[cfg(any(target_os = "windows", test))]
 fn openssl_libraries(cyclonedds_build: &Path) -> Vec<PathBuf> {
     let Ok(cache) = std::fs::read_to_string(cyclonedds_build.join("CMakeCache.txt")) else {
         return Vec::new();
