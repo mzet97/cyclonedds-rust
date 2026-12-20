@@ -47,13 +47,14 @@
 11 cyclonedds/src/status.rs
 6 cyclonedds/src/string.rs
 8 cyclonedds/src/subscriber.rs
-12 cyclonedds/src/topic.rs
+13 cyclonedds/src/topic.rs
 34 cyclonedds/src/type_discovery.rs
 27 cyclonedds/src/waitset.rs
 31 cyclonedds/src/writer.rs
 67 cyclonedds/src/xtypes.rs
 2 cyclonedds/tests/integration_test.rs
 5 cyclonedds/tests/loan_unwind.rs
+2 cyclonedds/tests/topic_terminator.rs
 7 dds-demo-test/src/comprehensive_test.rs
 1 dds-wasm-bridge/src/lib.rs
 5 dds-wasm-bridge/tests/fd_exhaustion.rs

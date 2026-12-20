@@ -20,7 +20,7 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use crate::topic::{OP_KOF, OP_RTS};
+use crate::topic::{ensure_terminated, OP_KOF};
 
 // ---------------------------------------------------------------------------
 // Opaque arg wrapper: keeps the closure + TypeId at a stable heap address
@@ -259,9 +259,7 @@ impl<T: DdsType + 'static> ContentFilteredTopic<T> {
             };
 
             let mut ops = T::ops();
-            if ops.last().copied() != Some(OP_RTS) {
-                ops.push(OP_RTS);
-            }
+            ensure_terminated(&mut ops);
 
             let key_defs = T::keys();
             let key_names: Vec<std::ffi::CString> = key_defs
