@@ -290,13 +290,13 @@ fn next_phase<R>(
 ) -> (u64, bool) {
     stack_unread(writer, reader, BATCH);
     for _ in 0..BATCH {
-        let _ = panics(|| next());
+        let _ = panics(&next);
     }
     let mut growth = Growth::start();
     for _ in 0..QUEUED / BATCH {
         stack_unread(writer, reader, BATCH);
         for _ in 0..BATCH {
-            growth.expect_panic(|| next());
+            growth.expect_panic(&next);
         }
     }
     growth.finish()
