@@ -107,6 +107,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DdsType::ops` need not end in `OP_RTS`.
 - `WriteLoan::write` documents that a failed write consumes the loan just the
   same, which it always did.
+- `DataReader::read`, `read_loan`, `read_instance` and the peeks document what
+  they return: every sample state, so what was read comes back again. `read_next`
+  and the `*_mask` forms with `DDS_NOT_READ_SAMPLE_STATE` skip it. CycloneDDS
+  reads it so when no mask is given; `tests/read_states.rs` holds it.
 
 ## [3.1.2] - 2026-12-07
 

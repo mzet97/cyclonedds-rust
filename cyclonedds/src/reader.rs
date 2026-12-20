@@ -179,11 +179,24 @@ impl<T: DdsType> DataReader<T> {
 
     // ── Existing Vec<T>-returning methods (kept for backward compat) ──
 
+    /// Reads the samples in the reader's history, oldest first, at most 256
+    /// per call, and marks them read.
+    ///
+    /// A sample that was read before comes back again: CycloneDDS reads every
+    /// sample state when a read comes without a mask, and this one passes
+    /// none. [`DataReader::read_next`] and [`DataReader::read_mask`] with
+    /// `cyclonedds_rust_sys::DDS_NOT_READ_SAMPLE_STATE` are the ones that skip
+    /// them.
+    ///
+    /// A sample that cannot be converted is skipped, not an error.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub fn read(&self) -> DdsResult<Vec<T>> {
         self.read_impl(false)
     }
 
+    /// Removes the samples in the reader's history, oldest first, at most 256
+    /// per call, whatever their state. A sample that cannot be converted is
+    /// skipped, not an error.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub fn take(&self) -> DdsResult<Vec<T>> {
         self.read_impl(true)
@@ -251,22 +264,31 @@ impl<T: DdsType> DataReader<T> {
 
     // ── Zero-copy Loan<T>-returning methods ──
 
-    /// Zero-copy read. Returns a `Loan<T>` that auto-returns the loan on drop.
+    /// Zero-copy read: the samples in the reader's history, oldest first, at
+    /// most 256 per call, marked read. Returns a `Loan<T>` that auto-returns
+    /// the loan on drop. What was read before comes back again, as in
+    /// [`DataReader::read`].
     pub fn read_loan(&self) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(false, 0, 0, false, false)
     }
 
-    /// Zero-copy take. Returns a `Loan<T>` that auto-returns the loan on drop.
+    /// Zero-copy take: removes the samples in the reader's history, oldest
+    /// first, at most 256 per call, whatever their state. Returns a `Loan<T>`
+    /// that auto-returns the loan on drop.
     pub fn take_loan(&self) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(true, 0, 0, false, false)
     }
 
-    /// Read samples for a specific instance handle (zero-copy).
+    /// Read for one instance: its samples in the history, oldest first, at
+    /// most 256 per call, marked read. A call that wants the current state of
+    /// the instance can be repeated -- what was read before comes back again,
+    /// as in [`DataReader::read`].
     pub fn read_instance(&self, handle: dds_instance_handle_t) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(false, handle, 0, true, false)
     }
 
-    /// Take samples for a specific instance handle (zero-copy).
+    /// Take for one instance: removes its samples in the history, whatever
+    /// their state.
     pub fn take_instance(&self, handle: dds_instance_handle_t) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(true, handle, 0, true, false)
     }
