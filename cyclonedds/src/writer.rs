@@ -511,8 +511,12 @@ impl<T: DdsType> WriteLoan<T> {
     /// Consume the loan and publish the sample.
     ///
     /// On success the loan is transferred to DDS (no copy needed) — DDS now
-    /// owns the buffer and any heap-allocated fields it holds.
-    /// On failure the loan is still consumed and the data is discarded.
+    /// owns the buffer and any heap-allocated fields it holds. On failure the
+    /// loan is consumed just the same: `dds_write_impl` takes the loan out of
+    /// the writer's pool before it tries anything and releases it on every
+    /// error path, so the drop that follows must not return it again. (The one
+    /// path that leaves the loan alone, a writer handle that is not one, is out
+    /// of reach: this value keeps the writer alive.)
     pub fn write(mut loan: Self) -> DdsResult<()> {
         loan.written = true;
         unsafe {
