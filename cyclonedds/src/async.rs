@@ -5,6 +5,11 @@ use cyclonedds_rust_sys::*;
 /// Default batch size for the stream methods that do not take one explicitly.
 const DEFAULT_BATCH: usize = 256;
 
+/// Largest batch the stream methods ask for, whatever `max_samples` says.
+/// The buffers are sized before the read, and `usize::MAX` used to ask for
+/// two vectors of four billion entries.
+const MAX_BATCH: usize = 65_536;
+
 /// Cookie the reader is attached to a stream's waitset under.
 const READER_COOKIE: i64 = 0;
 /// Cookie the waitset is attached to *itself* under, to wake its own wait.
@@ -54,6 +59,7 @@ unsafe fn drain<T: DdsType>(
     take: bool,
     max_samples: usize,
 ) -> DdsResult<Vec<T>> {
+    let max_samples = max_samples.min(MAX_BATCH);
     if max_samples <= DEFAULT_BATCH {
         let mut samples: [*mut std::ffi::c_void; DEFAULT_BATCH] =
             [std::ptr::null_mut(); DEFAULT_BATCH];
@@ -281,6 +287,9 @@ impl<T: DdsType> DataReader<T> {
 
     /// Async iterator that yields batches of samples via `read`, with a
     /// configurable maximum number of samples per batch.
+    ///
+    /// `max_samples` is capped at 65 536, here and in the other batch
+    /// methods: a larger number only asks for memory.
     ///
     /// This is useful when you expect large bursts of data and want to
     /// process them in fixed-size chunks to apply back-pressure.

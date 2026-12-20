@@ -366,7 +366,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             Ok(Loan::new(samples, infos, n, self))
         }
@@ -425,7 +425,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             Ok(Loan::new(samples, infos, n, self))
         }
@@ -640,7 +640,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             let mut result = Vec::with_capacity(n);
             for i in 0..n {

@@ -222,12 +222,31 @@ pub trait DdsEntity {
 
     fn get_children(&self) -> DdsResult<Vec<dds_entity_t>> {
         unsafe {
-            let mut buf: Vec<dds_entity_t> = vec![0; 64];
-            let n = dds_get_children(self.entity(), buf.as_mut_ptr(), buf.len());
+            // `dds_get_children` returns how many children there are, not how
+            // many it wrote: a buffer that is too short gives a partial list
+            // and no error. So ask again with room for the count it returned.
+            // Children appearing in between can make that repeat; four rounds
+            // is the limit, and the last call then decides what is returned.
+            let mut size = 64;
+            for _ in 0..4 {
+                let mut buf: Vec<dds_entity_t> = vec![0; size];
+                let n = dds_get_children(self.entity(), buf.as_mut_ptr(), size);
+                if n < 0 {
+                    return Err(DdsError::from(n));
+                }
+                let n = n as usize;
+                if n <= size {
+                    buf.truncate(n);
+                    return Ok(buf);
+                }
+                size = n;
+            }
+            let mut buf: Vec<dds_entity_t> = vec![0; size];
+            let n = dds_get_children(self.entity(), buf.as_mut_ptr(), size);
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            buf.truncate(n as usize);
+            buf.truncate((n as usize).min(size));
             Ok(buf)
         }
     }
