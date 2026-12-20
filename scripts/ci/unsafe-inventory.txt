@@ -34,12 +34,13 @@
 27 23 0 0 17daa78065eb79 cyclonedds/src/waitset.rs
 27 24 0 0 06b66a539188de cyclonedds/src/builtin.rs
 28 26 0 0 1ba6757027e492 cyclonedds/src/entity.rs
+3 0 0 0 1a5dd3a0cc8873 cyclonedds/tests/loan_last.rs
 3 1 0 0 1794d49317c36c cyclonedds-test-suite/tests/soundness_audit_regressions.rs
 3 2 0 0 14af5f935653df cyclonedds-test-suite/tests/clone_out_invalid_pointer.rs
-3 3 0 0 07a3ef13e93b67 cyclonedds/src/sample.rs
 30 25 0 0 3e09b8c12eada0 cyclonedds/src/writer.rs
 31 17 0 0 0852e310a1c380 cyclonedds/src/sequence.rs
 34 2 0 0 07fddb737c1bfe cyclonedds/src/type_discovery.rs
+4 0 0 0 2158ef70797305 cyclonedds/src/sample.rs
 4 4 0 0 28742ba10d608a cyclonedds-test-suite/tests/optional_composite.rs
 4 4 0 0 2abc26f174628b cyclonedds/src/qos_provider.rs
 4 4 0 0 2bfd2b70a306f8 cyclonedds-test-suite/tests/union_unknown_discriminator.rs

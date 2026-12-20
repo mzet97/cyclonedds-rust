@@ -103,6 +103,11 @@ impl<'a, T: crate::DdsType> Loan<'a, T> {
         (0..self.count)
             .filter(move |&i| self.infos[i].valid_data && !self.samples[i].is_null())
             .map(move |i| unsafe {
+                // SAFETY: `i` is below `count`, which both vectors are truncated
+                // to. The pointer is checked to be non-null and its info says
+                // the sample carries data; CycloneDDS produced it for this
+                // reader's descriptor, and the loan holding it is alive, so its
+                // buffers have not been taken back.
                 Ok(Sample {
                     data: T::clone_out(self.samples[i] as *const T)?,
                     info: self.infos[i],
@@ -126,6 +131,10 @@ impl<'a, T: crate::DdsType> Loan<'a, T> {
                     && (self.samples[i] as usize) % align == 0
             })
             .map(move |i| unsafe {
+                // SAFETY: same bounds and validity as `iter`, and the pointer is
+                // additionally checked for the alignment of `T::Native`. The
+                // reference lasts no longer than the loan, which keeps the
+                // buffers alive.
                 Sample {
                     data: &*(self.samples[i] as *const T::Native),
                     info: self.infos[i],
@@ -149,11 +158,41 @@ impl<'a, T: crate::DdsType> Loan<'a, T> {
     pub fn to_vec(&self) -> DdsResult<Vec<Sample<T>>> {
         self.iter().collect()
     }
+
+    /// The last sample of the loan that carries data, as an owned value.
+    ///
+    /// It is the sample [`iter`](Self::iter) yields last -- with a history that
+    /// keeps several samples of an instance, the newest one -- with one
+    /// difference: only that sample goes through [`crate::DdsType::clone_out`].
+    /// `to_vec().into_iter().rev().next()` converts every sample of the loan
+    /// first and drops all but the one wanted.
+    ///
+    /// `None` when no sample of the loan carries data: the loan is empty, or
+    /// what it holds came without data, like a dispose.
+    pub fn last(&self) -> Option<DdsResult<Sample<T>>> {
+        (0..self.count)
+            .rev()
+            .find(|&i| self.infos[i].valid_data && !self.samples[i].is_null())
+            .map(|i| unsafe {
+                // SAFETY: `i` is the last index below `count` whose sample
+                // carries data and whose pointer is non-null. CycloneDDS
+                // produced it for this reader's descriptor, and the loan
+                // holding it is alive, so its buffers have not been taken back.
+                Ok(Sample {
+                    data: T::clone_out(self.samples[i] as *const T)?,
+                    info: self.infos[i],
+                })
+            })
+    }
 }
 
 impl<T: crate::DdsType> Drop for Loan<'_, T> {
     fn drop(&mut self) {
         if !self.samples.is_empty() && self.count > 0 {
+            // SAFETY: the pointers are those `dds_read`/`dds_take` loaned to
+            // this reader and `count` is the number it reported for them. The
+            // reader is alive because the loan borrows it, and each loan is
+            // returned once, here.
             unsafe {
                 cyclonedds_rust_sys::dds_return_loan(
                     self.reader.entity(),
