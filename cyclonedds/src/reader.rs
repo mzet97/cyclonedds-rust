@@ -10,6 +10,55 @@ use std::marker::PhantomData;
 use std::ptr;
 use std::sync::Arc;
 
+/// A loan taken by `dds_read`/`dds_take` (and their `*_next` forms), returned
+/// to CycloneDDS when dropped.
+///
+/// Between the read and the return every sample goes through `T::clone_out` --
+/// user code for any manual `impl DdsType` -- and a panic there used to skip
+/// the return: the batch then stayed in the reader's loan pool (`rd->m_loans`)
+/// until the reader was deleted. [`Loan`] already does this for the loan API.
+/// The copying paths must not allocate per read, so this type holds a handle,
+/// a pointer and a count, and nothing else.
+///
+/// Returning the loan parks it in the reader's heap-loan cache
+/// (`rd->m_heap_loan_cache`), where CycloneDDS keeps returned loans for reuse
+/// until the next read completes. That is bounded by one batch and is the same
+/// retention a read that returns the loan explicitly leaves behind.
+pub(crate) struct LoanGuard {
+    reader: dds_entity_t,
+    buf: *mut *mut std::ffi::c_void,
+    len: i32,
+}
+
+impl LoanGuard {
+    /// # Safety
+    ///
+    /// `buf[0..len]` must be exactly what a successful read on `reader` loaned
+    /// -- loaned pointers, no gaps before the first null -- and not returned
+    /// yet, and `buf` must outlive the guard.
+    pub(crate) unsafe fn new(
+        reader: dds_entity_t,
+        buf: *mut *mut std::ffi::c_void,
+        len: usize,
+    ) -> Self {
+        Self {
+            reader,
+            buf,
+            len: len.min(i32::MAX as usize) as i32,
+        }
+    }
+}
+
+impl Drop for LoanGuard {
+    fn drop(&mut self) {
+        // The reader is alive: a guard only exists inside a method that holds
+        // `&self`. A failure here has nowhere to go -- the explicit return used
+        // to discard it too.
+        if self.len > 0 {
+            unsafe { dds_return_loan(self.reader, self.buf, self.len) };
+        }
+    }
+}
 /// A typed DDS DataReader that receives samples of type `T`.
 pub struct DataReader<T: DdsType> {
     inner: Arc<OwnedEntity>,
@@ -172,6 +221,10 @@ impl<T: DdsType> DataReader<T> {
                 return Err(DdsError::from(n));
             }
             let n = (n as usize).min(MAX_SAMPLES);
+            // Declared after the buffers, so it is dropped before them.
+            // SAFETY: `samples[0..n]` are the pointers `dds_read`/`dds_take`
+            // just loaned, not yet returned.
+            let _loan = LoanGuard::new(self.entity(), samples.as_mut_ptr(), n);
 
             let mut result = Vec::with_capacity(n);
             for i in 0..n {
@@ -192,7 +245,6 @@ impl<T: DdsType> DataReader<T> {
                 }
             }
 
-            let _ = dds_return_loan(self.entity(), samples.as_mut_ptr(), n as i32);
             Ok(result)
         }
     }
@@ -392,17 +444,16 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            if n == 0 || !info.valid_data || sample.is_null() {
-                let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
+            if n == 0 {
                 return Ok(None);
             }
-            let decoded = T::clone_out(sample as *const T);
-            // Return the loan before propagating: `?` here would leak it.
-            let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
-            Ok(Some(Sample {
-                data: decoded?,
-                info,
-            }))
+            // SAFETY: `dds_read_next` loaned exactly one sample into `sample`.
+            let _loan = LoanGuard::new(self.entity(), &mut sample, 1);
+            if !info.valid_data || sample.is_null() {
+                return Ok(None);
+            }
+            let data = T::clone_out(sample as *const T)?;
+            Ok(Some(Sample { data, info }))
         }
     }
 
@@ -419,17 +470,16 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            if n == 0 || !info.valid_data || sample.is_null() {
-                let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
+            if n == 0 {
                 return Ok(None);
             }
-            let decoded = T::clone_out(sample as *const T);
-            // Return the loan before propagating: `?` here would leak it.
-            let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
-            Ok(Some(Sample {
-                data: decoded?,
-                info,
-            }))
+            // SAFETY: `dds_take_next` loaned exactly one sample into `sample`.
+            let _loan = LoanGuard::new(self.entity(), &mut sample, 1);
+            if !info.valid_data || sample.is_null() {
+                return Ok(None);
+            }
+            let data = T::clone_out(sample as *const T)?;
+            Ok(Some(Sample { data, info }))
         }
     }
 

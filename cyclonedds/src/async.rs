@@ -80,6 +80,10 @@ unsafe fn drain<T: DdsType>(
             return Err(crate::DdsError::from(n));
         }
         let n = (n as usize).min(max_samples);
+        // Declared after the buffers, so it is dropped before them.
+        // SAFETY: `samples[0..n]` are the pointers `dds_read`/`dds_take`
+        // just loaned, not yet returned.
+        let _loan = crate::reader::LoanGuard::new(entity, samples.as_mut_ptr(), n);
         let mut result = Vec::with_capacity(n);
         for i in 0..n {
             let info = infos[i].assume_init_ref();
@@ -89,7 +93,6 @@ unsafe fn drain<T: DdsType>(
                 }
             }
         }
-        let _ = dds_return_loan(entity, samples.as_mut_ptr(), n as i32);
         return Ok(result);
     }
 
@@ -119,6 +122,10 @@ unsafe fn drain<T: DdsType>(
         return Err(crate::DdsError::from(n));
     }
     let n = (n as usize).min(capped);
+    // Declared after the buffers, so it is dropped before them.
+    // SAFETY: `samples[0..n]` are the pointers `dds_read`/`dds_take`
+    // just loaned, not yet returned.
+    let _loan = crate::reader::LoanGuard::new(entity, samples.as_mut_ptr(), n);
 
     let mut result = Vec::with_capacity(n);
     for i in 0..n {
@@ -134,7 +141,6 @@ unsafe fn drain<T: DdsType>(
         }
     }
 
-    let _ = dds_return_loan(entity, samples.as_mut_ptr(), n as i32);
     Ok(result)
 }
 

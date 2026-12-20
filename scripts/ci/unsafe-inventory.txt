@@ -38,7 +38,7 @@
 9 cyclonedds/src/publisher.rs
 49 cyclonedds/src/qos.rs
 4 cyclonedds/src/qos_provider.rs
-14 cyclonedds/src/reader.rs
+16 cyclonedds/src/reader.rs
 3 cyclonedds/src/sample.rs
 20 cyclonedds/src/sequence.rs
 2 cyclonedds/src/serde_sample.rs
@@ -53,6 +53,7 @@
 31 cyclonedds/src/writer.rs
 67 cyclonedds/src/xtypes.rs
 2 cyclonedds/tests/integration_test.rs
+5 cyclonedds/tests/loan_unwind.rs
 7 dds-demo-test/src/comprehensive_test.rs
 1 dds-wasm-bridge/src/lib.rs
 5 dds-wasm-bridge/tests/fd_exhaustion.rs
