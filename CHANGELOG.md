@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.1.3] - 2026-12-20
+
+### Security
+
+- **Fix read loans leaked when `clone_out` panics:** `read`, `take`, `read_next`,
+  `take_next` and the async `drain` return the loan through a stack guard now, so
+  it goes back on the error path and on unwind. A panic in a hand-written
+  `DdsType` used to leave the batch in the reader's loan pool until the reader
+  was deleted: 131 MB of RSS over 2 000 reads of a 64 KiB type, 28 kB with the
+  guard.
+- **Fix a walk past the end of hand-written `ops()`:** an array that did not end
+  in `OP_RTS` passed for one that did whenever its last member sat at offset 0,
+  and CycloneDDS read on into whatever the heap held -- a spin at 100% CPU, an
+  `abort()`, or silence. `Topic::create`, the content-filtered topic clone and
+  the serialization descriptor append the terminator when a walk of the
+  instructions shows the array lacks it.
+- **Fix out-of-bounds reads in `read_value_from_native`:** the field offsets and
+  widths of a topic descriptor -- which the dynamic subscribe path builds from
+  what a peer sent -- are checked against the size of the sample, together with
+  the field's alignment, before the first read.
+- **Fail closed when a content filter cannot run:** no filter argument, no
+  sample, or a filter built for another type excludes the sample. It used to
+  pass it through, unfiltered.
+- **Fix log messages read past their end:** the message is read as a C string
+  and cut to the size CycloneDDS reports. A size that did not describe the
+  buffer formed a slice over whatever followed it, and aborted the process.
+- **Fix slices that outlived their arrays** in five Qos getters: each now ends
+  before the `dds_free`.
+- **Pin the hand-written mirrors of the three built-in topic samples** to the
+  binding types at compile time, and measure the three structs in the ABI probe.
+- **Dependencies:** `serde_json` 1.0.154 → 1.0.157 (`RUSTSEC-2026-0649`, `-0650`,
+  `-0659`); `serde`, `serde_core` and `serde_derive` 1.0.229 (yanked) → 1.0.230;
+  `heapless` 0.7.17 (`RUSTSEC-2026-0574` to `-0582`) leaves the graph with the
+  rest of `postcard`'s default features. `SerdeSample::new` serializes into an
+  allocated buffer and still refuses an encoding over 4096 bytes.
+
+### Fixed
+
+- **`write_with_retry` retried what could not clear.** `DdsError::is_transient`
+  answers `true` for `Timeout` and `OutOfResources` only. `DomainParticipant::new_with_retry`
+  keeps retrying `ReturnCode(-1)`, which is how `ddsi_init` reports a unicast
+  port that is taken. Both backoffs double up to a second instead of overflowing,
+  and return the last error instead of a stand-in.
+- **`read_aiter_batch` and its siblings took any batch size:** one published
+  sample and `usize::MAX` asked for 274 GB. The batch is capped at 65 536 samples,
+  and the sample counts of the loan and peek paths are clamped to the buffer
+  size, as `read_impl` already did.
+- **`get_children` returned 64 of 70 children and no error.** It asks again with
+  room for the count.
+- **`cyclonedds-rust-sys` build script:** a missing source tree, cmake or built
+  library fails where it is missing instead of linking the host's `ddsc`. The
+  stripper removes bindgen's layout assertions by grammar instead of by counting
+  braces -- one unbalanced brace in a label made it return an empty string. A
+  static build with `security` no longer rebuilds on every run, changing
+  `security` does rebuild, and the static `ddsc` links OpenSSL on Windows. That
+  last part is unit-tested, not built: see the soundness backlog.
+
+### Added
+
+- **`Loan::last`:** the last sample of a loan that carries data, with one
+  `clone_out`. `to_vec().into_iter().rev().next()` converted every sample of the
+  loan -- up to 256 -- to return one.
+- **`DdsSequence::try_clone_from_raw` and `DdsBoundedSequence::try_clone_from_raw`:**
+  the fallible form of `clone_from_raw`, for a hand-written `clone_out`.
+  `clone_from_raw` keeps its signature and documents its panics.
+- **An unsafe gate that counts operations.** `scripts/ci/check-unsafe-contracts.sh`
+  records per file the `unsafe` keywords in code, the ones with no `// SAFETY:`
+  contract, the `extern "C"` definitions without a `catch_unwind`, the functions
+  declared in `extern "C"` blocks, and a digest of every line carrying `unsafe`.
+  `--self-test` runs the gate on a throwaway repository, in CI.
+
+### Changed
+
+- `DdsError::is_transient` is `false` for `ReturnCode(_)` and `OutOfMemory`.
+  Code that retried on them fails faster on errors that repeat.
+- `DdsType::ops` need not end in `OP_RTS`.
+- `WriteLoan::write` documents that a failed write consumes the loan just the
+  same, which it always did.
+
 ## [3.1.2] - 2026-12-07
 
 ### Changed
@@ -796,7 +875,8 @@ what makes the rest verifiable.
   therefore did not compile. Added a feature-flag table and documented the per-target
   ABI probe and the `abi/<triple>.rs` snapshot required for cross-compilation.
 
-[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.0.0-alpha.3...HEAD
+[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.3...HEAD
+[3.1.3]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.2...v3.1.3
 [3.0.0-alpha.3]: https://github.com/mzet97/cyclonedds-rust/compare/v3.0.0-alpha.2...v3.0.0-alpha.3
 [3.0.0-alpha.2]: https://github.com/mzet97/cyclonedds-rust/compare/v2.0.4...v3.0.0-alpha.2
 [2.0.4]: https://github.com/mzet97/cyclonedds-rust/compare/v2.0.3...v2.0.4
