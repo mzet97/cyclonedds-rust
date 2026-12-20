@@ -86,6 +86,21 @@ MSRV, and add `serde` to the MSRV job either way.
   example that rustdoc takes for Rust. `cargo test --doc -p cyclonedds-rust-sys`
   fails on 3.1.2 and on 3.1.3, on that one test. **Fix:** tag the fence as `c`
   where the prebuilt file is generated, then switch doctests on.
+- `CompileOptions` is a struct of public fields that `build.rs` files fill in
+  with a literal, and it is not `#[non_exhaustive]`. 3.1.0 added
+  `emit_dds_typename` and `include_dirs` (`7fec1e0`), and every literal written
+  without `..Default::default()` stopped compiling -- the build script of the
+  DDS contract in the workspace this review comes from among them. Nothing to
+  undo, the versions are out. **Fix:** `#[non_exhaustive]` at the next breaking
+  release, said in its notes.
+- Returning a loan parks it in the reader's heap-loan cache until the next read
+  completes, and that read frees the loans it does not reuse. With a large type
+  the cache is the size of a batch -- 16 MiB for 256 samples of 64 KiB -- and
+  glibc keeps that much as a free block once CycloneDDS frees it, because live
+  allocations sit above it: the loan the read handed out, back in the cache,
+  among them. Not a leak: `malloc_trim` returns it (measured, 16.8 MiB), and the
+  next batch reuses it. `loan_unwind` leaves the first batch of every
+  destructive phase out of its measurement for this reason.
 
 ## Read this before trusting any C citation in this file
 
