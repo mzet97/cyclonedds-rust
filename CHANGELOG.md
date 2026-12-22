@@ -40,8 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dependencies:** `serde_json` 1.0.154 → 1.0.157 (`RUSTSEC-2026-0649`, `-0650`,
   `-0659`); `serde`, `serde_core` and `serde_derive` 1.0.229 (yanked) → 1.0.230;
   `heapless` 0.7.17 (`RUSTSEC-2026-0574` to `-0582`) leaves the graph with the
-  rest of `postcard`'s default features. `SerdeSample::new` serializes into an
-  allocated buffer and still refuses an encoding over 4096 bytes.
+  rest of `postcard`'s default features. `SerdeSample::new` serializes into a
+  bounded 4096-byte buffer (`postcard::to_slice`) and refuses oversized payloads
+  before allocating.
 
 ### Fixed
 

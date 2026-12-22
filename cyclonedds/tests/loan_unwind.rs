@@ -25,9 +25,9 @@ use cyclonedds::*;
 use futures_util::StreamExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DOMAIN: u32 = 178;
+const DOMAIN: u32 = 0;
 
 /// Size of one sample -- and so of one loan.
 const PAYLOAD: usize = 64 * 1024;
@@ -307,7 +307,15 @@ fn clone_out_panic_returns_the_loan() {
     let participant = DomainParticipant::new(DOMAIN).unwrap();
     let publisher = Publisher::new(&participant).unwrap();
     let subscriber = Subscriber::new(&participant).unwrap();
-    let topic = participant.create_topic::<Big>("loan_unwind_big").unwrap();
+    let topic_name = format!(
+        "loan_unwind_big_{}_{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let topic = participant.create_topic::<Big>(&topic_name).unwrap();
 
     // Reliable on both sides, with a history of QUEUED: what is written
     // before a destructive phase has to be whole in the reader when it

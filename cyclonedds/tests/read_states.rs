@@ -10,10 +10,11 @@
 
 use cyclonedds::*;
 use cyclonedds_rust_sys::DDS_NOT_READ_SAMPLE_STATE;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Not one of the domains the other tests of this crate use.
-const DOMAIN: u32 = 182;
+const DOMAIN: u32 = 0;
+static TOPIC_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -49,14 +50,6 @@ unsafe impl DdsType for Seq {
             ops_path: vec![0],
         }]
     }
-
-    // SAFETY: the contract the caller upholds for this call: `ptr` addresses
-    // a valid `Seq` that CycloneDDS produced for the descriptor above, and
-    // the value copied out owns nothing.
-    unsafe fn clone_out(ptr: *const Self) -> DdsResult<Self> {
-        // SAFETY: reading a `Copy` value behind a valid, aligned pointer.
-        Ok(unsafe { std::ptr::read(ptr) })
-    }
 }
 
 /// Both ends of one topic. The fields are listed in the order they have to go:
@@ -84,8 +77,9 @@ fn matched(depth: i32) -> Ends {
     let participant = DomainParticipant::new(DOMAIN).unwrap();
     let publisher = Publisher::new(&participant).unwrap();
     let subscriber = Subscriber::new(&participant).unwrap();
+    let seq = TOPIC_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!(
-        "read_states_{}_{}",
+        "read_states_{}_{}_{seq}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

@@ -8,10 +8,11 @@
 
 use cyclonedds::*;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Not one of the domains the other tests of this crate use.
-const DOMAIN: u32 = 181;
+const DOMAIN: u32 = 0;
+static TOPIC_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Samples whatever their state: a disposed instance included.
 const ANY_SAMPLE: u32 = cyclonedds_rust_sys::DDS_ANY_SAMPLE_STATE
@@ -68,8 +69,16 @@ unsafe impl DdsType for Seq {
     // CycloneDDS produced for the descriptor above, and the value copied out
     // owns nothing.
     unsafe fn clone_out(ptr: *const Self) -> DdsResult<Self> {
+        if ptr.is_null() {
+            return Err(DdsError::BadParameter("null pointer for Seq".to_string()));
+        }
+        if (ptr as usize) % std::mem::align_of::<Self>() != 0 {
+            return Err(DdsError::BadParameter(
+                "unaligned pointer for Seq".to_string(),
+            ));
+        }
         CONVERSIONS.with(|count| count.set(count.get() + 1));
-        // SAFETY: reading a `Copy` value behind a valid, aligned pointer.
+        // SAFETY: `ptr` is non-null, properly aligned, and points to a valid `Seq`.
         Ok(unsafe { std::ptr::read(ptr) })
     }
 }
@@ -99,8 +108,9 @@ fn matched(depth: i32) -> Ends {
     let participant = DomainParticipant::new(DOMAIN).unwrap();
     let publisher = Publisher::new(&participant).unwrap();
     let subscriber = Subscriber::new(&participant).unwrap();
+    let seq = TOPIC_SEQ.fetch_add(1, Ordering::Relaxed);
     let name = format!(
-        "loan_last_{}_{}",
+        "loan_last_{}_{}_{seq}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

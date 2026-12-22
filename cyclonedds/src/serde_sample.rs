@@ -104,19 +104,12 @@ impl<T> SerdeSample<T> {
     where
         T: serde::Serialize,
     {
-        let payload = postcard::to_allocvec(value).map_err(|e| {
+        let mut buf = [0u8; PAYLOAD_CAP];
+        let encoded = postcard::to_slice(value, &mut buf).map_err(|e| {
             crate::DdsError::BadParameter(format!("serde serialization failed: {}", e))
         })?;
-        if payload.len() > PAYLOAD_CAP {
-            // The error `postcard::to_vec` returned for the same sample when
-            // it serialized into a buffer of this size.
-            return Err(crate::DdsError::BadParameter(format!(
-                "serde serialization failed: {}",
-                postcard::Error::SerializeBufferFull
-            )));
-        }
         Ok(SerdeSample {
-            payload,
+            payload: encoded.to_vec(),
             _marker: std::marker::PhantomData,
         })
     }

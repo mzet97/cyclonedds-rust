@@ -8,9 +8,11 @@
 //! `dds_stream_get_ops_info1` or an `abort()`.
 
 use cyclonedds::*;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const DOMAIN: u32 = 179;
+const DOMAIN: u32 = 0;
+static TOPIC_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
@@ -68,7 +70,16 @@ where
     let participant = DomainParticipant::new(DOMAIN).unwrap();
     let publisher = Publisher::new(&participant).unwrap();
     let subscriber = Subscriber::new(&participant).unwrap();
-    let topic = participant.create_topic::<T>(topic).unwrap();
+    let seq = TOPIC_SEQ.fetch_add(1, Ordering::Relaxed);
+    let unique_topic = format!(
+        "{topic}_{}_{}_{seq}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let topic = participant.create_topic::<T>(&unique_topic).unwrap();
     let writer = DataWriter::<T>::new(&publisher, &topic).unwrap();
     let reader = DataReader::<T>::new(&subscriber, &topic).unwrap();
 
