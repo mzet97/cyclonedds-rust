@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [3.1.3] - 2026-12-20
+## [3.2.0] - 2026-12-22
 
 ### Security
 
@@ -901,8 +901,8 @@ what makes the rest verifiable.
   therefore did not compile. Added a feature-flag table and documented the per-target
   ABI probe and the `abi/<triple>.rs` snapshot required for cross-compilation.
 
-[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.3...HEAD
-[3.1.3]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.2...v3.1.3
+[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.2...v3.2.0
 [3.0.0-alpha.3]: https://github.com/mzet97/cyclonedds-rust/compare/v3.0.0-alpha.2...v3.0.0-alpha.3
 [3.0.0-alpha.2]: https://github.com/mzet97/cyclonedds-rust/compare/v2.0.4...v3.0.0-alpha.2
 [2.0.4]: https://github.com/mzet97/cyclonedds-rust/compare/v2.0.3...v2.0.4
