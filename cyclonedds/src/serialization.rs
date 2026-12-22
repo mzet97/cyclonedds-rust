@@ -518,9 +518,7 @@ impl CdrStreamDesc {
     fn new<T: DdsType>() -> DdsResult<Self> {
         // Build ops array including OP_RTS and KOF entries, same as Topic::with_qos
         let mut ops = T::ops();
-        if ops.last().copied() != Some(crate::topic::OP_RTS) {
-            ops.push(crate::topic::OP_RTS);
-        }
+        crate::topic::ensure_terminated(&mut ops);
 
         let key_defs = T::keys();
         let key_names: Vec<std::ffi::CString> = key_defs

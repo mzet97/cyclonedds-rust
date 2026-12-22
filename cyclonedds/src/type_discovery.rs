@@ -668,7 +668,13 @@ pub fn cdr_to_dynamic_data(
             stream_descriptor.as_ptr(),
         );
     }
-    let value = read_value_from_native(native.as_mut_bytes(), schema, descriptor.ops(), 0)?;
+    let value = read_value_from_native(
+        native.as_mut_bytes(),
+        descriptor.size() as usize,
+        schema,
+        descriptor.ops(),
+        0,
+    )?;
     crate::DynamicData::from_value(schema, value)
 }
 
@@ -997,15 +1003,18 @@ fn write_primitive_to_native(
 /// to know which fields exist and the ops to find their offsets.
 pub(crate) fn read_value_from_native_public(
     base: *mut u8,
+    size: usize,
     schema: &crate::DynamicTypeSchema,
     ops: &[u32],
     ops_start: usize,
 ) -> crate::DynamicValue {
-    read_value_from_native(base, schema, ops, ops_start).unwrap_or(crate::DynamicValue::Bool(false))
+    read_value_from_native(base, size, schema, ops, ops_start)
+        .unwrap_or(crate::DynamicValue::Bool(false))
 }
 
 fn read_value_from_native(
     base: *mut u8,
+    size: usize,
     schema: &crate::DynamicTypeSchema,
     ops: &[u32],
     ops_start: usize,
@@ -1035,8 +1044,22 @@ fn read_value_from_native(
                 } else {
                     0
                 };
-                // SAFETY: the CycloneDDS descriptor guarantees each field offset
-                // lies within the native sample allocation associated with `base`.
+                // The descriptor the offsets come from can be a remote one's.
+                // It says where a field starts; `size` is how much really is
+                // there, and the offset has to stay inside it.
+                if base.is_null() {
+                    return Err(DdsError::BadParameter(
+                        "native sample pointer is null".into(),
+                    ));
+                }
+                let available = size.checked_sub(offset).ok_or_else(|| {
+                    DdsError::BadParameter(format!(
+                        "native field offset {offset} lies past the {size}-byte sample"
+                    ))
+                })?;
+                // SAFETY: `offset <= size`, so `src` is within, or one past the
+                // end of, the `size` bytes at `base`. The read that follows
+                // checks its width against `available`.
                 let src = unsafe { base.add(offset) };
 
                 let field_schema = fields_schema.get(field_idx);
@@ -1045,7 +1068,14 @@ fn read_value_from_native(
                 } else {
                     None
                 };
-                let val = read_primitive_from_native(src, primary, op, field_schema, capacity)?;
+                let val = read_primitive_from_native(
+                    src,
+                    primary,
+                    op,
+                    field_schema,
+                    capacity,
+                    available,
+                )?;
 
                 let name = field_schema
                     .map(|f| f.name.clone())
@@ -1082,9 +1112,33 @@ fn read_primitive_from_native(
     op: u32,
     field_schema: Option<&crate::dynamic_value::DynamicFieldSchema>,
     bounded_capacity: Option<usize>,
+    available: usize,
 ) -> DdsResult<crate::dynamic_value::DynamicValue> {
     use crate::dynamic_value::DynamicValue as DV;
     use crate::topic::*;
+
+    // Nothing read below may reach past the `available` bytes after `src`,
+    // and the typed reads need the alignment their type asks for.
+    let pointer = std::mem::size_of::<*const std::ffi::c_char>();
+    let (width, align) = match primary_type {
+        TYPE_1BY => (1, 1),
+        TYPE_2BY => (2, 2),
+        TYPE_4BY => (4, 4),
+        TYPE_8BY => (8, 8),
+        TYPE_STR => (pointer, pointer),
+        TYPE_BST => (bounded_capacity.unwrap_or(0), 1),
+        _ => (0, 1),
+    };
+    if width > available {
+        return Err(DdsError::BadParameter(format!(
+            "native field needs {width} bytes, {available} left in the sample"
+        )));
+    }
+    if src.addr() % align != 0 {
+        return Err(DdsError::BadParameter(format!(
+            "native field is not {align}-byte aligned"
+        )));
+    }
 
     let value = unsafe {
         match primary_type {
@@ -1300,7 +1354,8 @@ mod tests {
         let schema = bounded_string_schema(3);
 
         // When: the subscription-facing native reader encounters malformed data.
-        let value = read_value_from_native_public(native.as_mut_ptr(), &schema, &ops, 0);
+        let value =
+            read_value_from_native_public(native.as_mut_ptr(), native.len(), &schema, &ops, 0);
 
         // Then: the value is invalid and cannot pass DynamicData construction.
         assert_eq!(value, DynamicValue::Bool(false));
@@ -1575,5 +1630,93 @@ mod tests {
             m
         });
         assert!(crate::DynamicData::from_value(&schema, bad_val).is_err());
+    }
+
+    fn int_schema() -> DynamicTypeSchema {
+        DynamicTypeSchema::Struct {
+            name: "Int".to_string(),
+            base: None,
+            fields: vec![dynamic_field("field_0", 0, DynamicPrimitiveKind::Int32)],
+            extensibility: None,
+            autoid: None,
+            nested: false,
+        }
+    }
+
+    #[test]
+    fn native_field_offset_past_the_sample_is_rejected() {
+        // Given: an offset a remote descriptor could carry, past the four
+        // bytes the sample really occupies. The bytes behind the sample are
+        // readable and non-zero, so a reader that ignores the size would
+        // hand them out as the field's value.
+        let ops = [
+            crate::topic::OP_ADR | crate::topic::TYPE_4BY | crate::topic::OP_FLAG_SGN,
+            16,
+            crate::topic::OP_RTS,
+        ];
+        let mut backing = [0x5a5a_5a5au32; 8];
+        let sample = &mut backing[..1];
+
+        // When: the reader is pointed at it and told the true size.
+        let value = read_value_from_native_public(
+            sample.as_mut_ptr() as *mut u8,
+            std::mem::size_of_val(sample),
+            &int_schema(),
+            &ops,
+            0,
+        );
+
+        // Then: it refuses instead of reading outside the sample.
+        assert_eq!(value, DynamicValue::Bool(false));
+    }
+
+    #[test]
+    fn native_misaligned_field_is_rejected() {
+        // Given: an offset no `i32` field can sit at.
+        let ops = [
+            crate::topic::OP_ADR | crate::topic::TYPE_4BY | crate::topic::OP_FLAG_SGN,
+            2,
+            crate::topic::OP_RTS,
+        ];
+        let mut backing = [0u8; 8];
+
+        // When: the reader is pointed at it.
+        let value = read_value_from_native_public(
+            backing.as_mut_ptr(),
+            backing.len(),
+            &int_schema(),
+            &ops,
+            0,
+        );
+
+        // Then: it refuses instead of reading an unaligned `i32`.
+        assert_eq!(value, DynamicValue::Bool(false));
+    }
+
+    #[test]
+    fn native_bounded_string_past_the_sample_is_rejected() {
+        // Given: a bounded string whose declared capacity reaches past the
+        // sample, into bytes that happen to hold a terminator.
+        let ops = [
+            crate::topic::OP_ADR | crate::topic::TYPE_BST,
+            0,
+            64,
+            crate::topic::OP_RTS,
+        ];
+        let mut backing = [b'x'; 96];
+        backing[16] = 0;
+        let sample = &mut backing[..8];
+
+        // When: the reader is pointed at it and told the true size.
+        let value = read_value_from_native_public(
+            sample.as_mut_ptr(),
+            sample.len(),
+            &bounded_string_schema(63),
+            &ops,
+            0,
+        );
+
+        // Then: it refuses instead of scanning outside the sample.
+        assert_eq!(value, DynamicValue::Bool(false));
     }
 }

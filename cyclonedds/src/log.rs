@@ -124,15 +124,18 @@ unsafe extern "C" fn log_trampoline(logdatum: *mut std::ffi::c_void, data: *cons
     }
     let d = &*data;
 
-    // Build the message.  d.message is a C string of length d.size.
+    // Build the message.  `d.message` is a C string; `d.size` counts its
+    // bytes and, in some CycloneDDS builds, the terminating NUL. Reading it
+    // as a C string does not ask for `d.size` bytes of it to be valid,
+    // which forming a slice of that length did.
     let message = if d.message.is_null() || d.size == 0 {
         String::new()
     } else {
-        // size includes the trailing NUL in some CycloneDDS builds, but
-        // to_string_lossy handles that gracefully.
-        let bytes = std::slice::from_raw_parts(d.message as *const u8, d.size);
-        let s = bytes.split(|&b| b == 0).next().unwrap_or(&[]);
-        String::from_utf8_lossy(s).into_owned()
+        // SAFETY: CycloneDDS formats the message with `vsnprintf`, which
+        // terminates it.
+        let text = unsafe { CStr::from_ptr(d.message) }.to_bytes();
+        let end = text.len().min(d.size);
+        String::from_utf8_lossy(&text[..end]).into_owned()
     };
 
     let file = if d.file.is_null() {
@@ -242,5 +245,31 @@ pub fn set_trace_sink(callback: Option<Box<dyn Fn(LogEntry) + Send + Sync>>) {
     };
     unsafe {
         dds_set_trace_sink(cb, arg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_absurd_size_does_not_reach_the_message() {
+        // `size` comes from the C side. It used to be taken as the length of a
+        // slice over `message`; a size like this one could never be.
+        let text = b"hello\0";
+        let data = dds_log_data_t {
+            priority: 0,
+            domid: u32::MAX,
+            file: std::ptr::null(),
+            line: 0,
+            function: std::ptr::null(),
+            message: text.as_ptr() as *const std::ffi::c_char,
+            size: usize::MAX,
+            hdrsize: 0,
+        };
+        // SAFETY: `data` points at a live log record whose message ends in a
+        // NUL. The tag is null, which the trampoline accepts; this test
+        // installs no sink of its own.
+        unsafe { log_trampoline(std::ptr::null_mut(), &data) };
     }
 }

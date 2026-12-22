@@ -87,6 +87,8 @@ jobs:
         run: scripts/ci/check-security-workflows.sh
       - name: Validate unsafe inventory
         run: scripts/ci/check-unsafe-contracts.sh
+      - name: Exercise the unsafe inventory gate
+        run: scripts/ci/check-unsafe-contracts.sh --self-test
 
   miri:
     name: Miri pure Rust (${{ matrix.model }})

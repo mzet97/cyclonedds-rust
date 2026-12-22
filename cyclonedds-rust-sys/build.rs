@@ -12,86 +12,72 @@ fn main() {
 
     let prebuilt = manifest_dir.join("src/prebuilt_bindings.rs");
 
-    // Try to find or build CycloneDDS C library.
-    // If vendor/cyclonedds source is missing and no system library is found,
-    // we still generate bindings from prebuilt file (for code-checking purposes).
-    let mut probe_ctx: Option<(PathBuf, PathBuf)> = None;
-    let lib_found = if let Ok(cyclonedds_src) = try_resolve_cyclonedds_source(workspace_root) {
-        report_cyclonedds_source(&cyclonedds_src, workspace_root);
-        let cyclonedds_build = resolve_cyclonedds_build_dir(&cyclonedds_src, &out_dir);
-        probe_ctx = Some((cyclonedds_src.clone(), cyclonedds_build.clone()));
+    // Find or build the CycloneDDS C library. It is always built from the
+    // source tree the crate resolves, next to the headers the ABI probe reads:
+    // a system library is not an option. On a native build the probe would
+    // refuse it right after (no versioned headers to measure), and in a cross
+    // build it would be the host's library.
+    let cyclonedds_src = try_resolve_cyclonedds_source(workspace_root).unwrap_or_else(|err| {
+        panic!(
+            "{err}. The crate builds CycloneDDS itself, from the source it ships \
+             with; clearing a CYCLONEDDS_SRC that points nowhere restores that."
+        )
+    });
+    report_cyclonedds_source(&cyclonedds_src, workspace_root);
+    let cyclonedds_build = resolve_cyclonedds_build_dir(&cyclonedds_src, &out_dir);
 
-        // Check if already built, otherwise try to build (requires cmake)
-        if find_ddsc_library(&cyclonedds_build).is_some() {
-            if let Some((lib_dir, link_kind)) = find_ddsc_library(&cyclonedds_build) {
-                println!(
-                    "cargo:warning=Using pre-built CycloneDDS from {}",
-                    lib_dir.display()
-                );
-                emit_link_info(&lib_dir, link_kind);
-                true
-            } else {
-                false
-            }
-        } else if env::var_os("CYCLONEDDS_BUILD").is_some() {
-            // CYCLONEDDS_BUILD is set but library not found - this is an error
+    let (lib_dir, link_kind) = match find_ddsc_library(&cyclonedds_build) {
+        Some(found) => {
             println!(
-                "cargo:warning=CYCLONEDDS_BUILD is set but library not found at {}",
-                cyclonedds_build.display()
+                "cargo:warning=Using pre-built CycloneDDS from {}",
+                found.0.display()
             );
-            false
-        } else if which_cmake().is_some() {
-            ensure_cyclonedds_build_ready(&cyclonedds_src, &cyclonedds_build);
-            if let Some((lib_dir, link_kind)) = find_ddsc_library(&cyclonedds_build) {
-                println!(
-                    "cargo:warning=Using freshly built CycloneDDS from {}",
-                    lib_dir.display()
-                );
-                emit_link_info(&lib_dir, link_kind);
-                true
-            } else {
-                false
-            }
-        } else {
-            // cmake not available — fall back to system library search
-            if let Some((lib_dir, link_kind)) = find_system_ddsc_library() {
-                println!(
-                    "cargo:warning=Using system CycloneDDS from {}",
-                    lib_dir.display()
-                );
-                emit_link_info(&lib_dir, link_kind);
-                true
-            } else {
-                println!("cargo:warning=cmake not found and no system CycloneDDS — generating bindings without linking");
-                println!("cargo:rustc-link-lib=dylib=ddsc");
-                false
-            }
+            found
         }
-    } else {
-        // No source available — try to find system-installed library
-        if let Some((lib_dir, link_kind)) = find_system_ddsc_library() {
-            println!(
-                "cargo:warning=Using system CycloneDDS from {}",
-                lib_dir.display()
-            );
-            emit_link_info(&lib_dir, link_kind);
-            true
-        } else {
-            println!(
-                "cargo:warning=CycloneDDS library not found — generating bindings without linking"
-            );
-            // Emit a dummy link so downstream code compiles for checking
-            println!("cargo:rustc-link-lib=dylib=ddsc");
-            false
+        None if env::var_os("CYCLONEDDS_BUILD").is_some() => panic!(
+            "CYCLONEDDS_BUILD points at {} but it holds no CycloneDDS library; build it \
+             first (cmake -S {} -B {} --target ddsc)",
+            cyclonedds_build.display(),
+            cyclonedds_src.display(),
+            cyclonedds_build.display()
+        ),
+        None => {
+            if which_cmake().is_none() {
+                let native = env::var("HOST").expect("HOST") == env::var("TARGET").expect("TARGET");
+                panic!(
+                    "cmake not found. It is needed to build the bundled CycloneDDS{}; install \
+                     it, or point CYCLONEDDS_BUILD at a build of {} that already exists",
+                    if native {
+                        " and to run the ABI probe"
+                    } else {
+                        ""
+                    },
+                    cyclonedds_src.display()
+                );
+            }
+            ensure_cyclonedds_build_ready(&cyclonedds_src, &cyclonedds_build);
+            find_ddsc_library(&cyclonedds_build).unwrap_or_else(|| {
+                panic!(
+                    "CycloneDDS build finished but no ddsc library was found under {}",
+                    cyclonedds_build.display()
+                )
+            })
         }
     };
-
-    let _ = lib_found; // suppress unused warning
+    emit_link_info(&lib_dir, link_kind);
+    // With `security` the static `ddsc` carries OpenSSL's calls, on every
+    // platform (CMake links `ddsc` PUBLIC onto `security_openssl`). MSVC does
+    // not find the libraries under the names that work elsewhere.
+    #[cfg(target_os = "windows")]
+    if link_kind == "static" && env::var_os("CARGO_FEATURE_SECURITY").is_some() {
+        emit_openssl_link_info(&cyclonedds_build);
+    }
 
     println!("cargo:rerun-if-env-changed=CYCLONEDDS_SRC");
     println!("cargo:rerun-if-env-changed=CYCLONEDDS_BUILD");
     println!("cargo:rerun-if-env-changed=CYCLONEDDS_STATIC");
     println!("cargo:rerun-if-changed=wrapper.h");
+    println!("cargo:rerun-if-changed=src/prebuilt_bindings.rs");
     println!("cargo:rerun-if-changed=build.rs");
 
     // Use prebuilt bindings (generated on macOS/Linux where bindgen works correctly
@@ -119,7 +105,7 @@ fn main() {
 
     // FFI-ABI-008: verifica size/align/offset dos tipos DDS críticos contra o
     // header/biblioteca nativos DESTE target. Falha o build em mismatch.
-    run_abi_probe(probe_ctx.as_ref(), &out_dir);
+    run_abi_probe(&cyclonedds_src, &cyclonedds_build, &out_dir);
 }
 
 fn emit_link_info(lib_dir: &Path, link_kind: &'static str) {
@@ -131,13 +117,15 @@ fn emit_link_info(lib_dir: &Path, link_kind: &'static str) {
     }
     // Libs de sistema exigidas pelo CycloneDDS ao linkar ESTATICO (o .so ja as traz).
     if link_kind == "static" {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let security = env::var_os("CARGO_FEATURE_SECURITY").is_some();
         #[cfg(target_os = "linux")]
         {
             println!("cargo:rustc-link-lib=pthread");
             println!("cargo:rustc-link-lib=dl");
             println!("cargo:rustc-link-lib=rt");
             println!("cargo:rustc-link-lib=m");
-            if env::var_os("CARGO_FEATURE_SECURITY").is_some() {
+            if security {
                 println!("cargo:rustc-link-lib=ssl");
                 println!("cargo:rustc-link-lib=crypto");
             }
@@ -145,7 +133,7 @@ fn emit_link_info(lib_dir: &Path, link_kind: &'static str) {
         #[cfg(target_os = "macos")]
         {
             println!("cargo:rustc-link-lib=pthread");
-            if env::var_os("CARGO_FEATURE_SECURITY").is_some() {
+            if security {
                 println!("cargo:rustc-link-lib=ssl");
                 println!("cargo:rustc-link-lib=crypto");
             }
@@ -160,18 +148,136 @@ fn emit_link_info(lib_dir: &Path, link_kind: &'static str) {
     }
 }
 
-fn find_system_ddsc_library() -> Option<(PathBuf, &'static str)> {
-    let search_paths = vec![
-        PathBuf::from("/usr/lib"),
-        PathBuf::from("/usr/local/lib"),
-        PathBuf::from("/usr/lib/x86_64-linux-gnu"),
-    ];
-    for dir in search_paths {
-        if let Some(result) = find_ddsc_library(&dir) {
-            return Some(result);
+/// Link directives for the OpenSSL libraries the static `ddsc` was built
+/// against. MSVC would not find them as `ssl` and `crypto`: the import or
+/// static libraries are `libssl.lib` and `libcrypto.lib`, and where they live
+/// depends on how OpenSSL was installed. CMake recorded the two it linked.
+#[cfg(target_os = "windows")]
+fn emit_openssl_link_info(cyclonedds_build: &Path) {
+    for directive in openssl_link_directives(cyclonedds_build) {
+        println!("{directive}");
+    }
+}
+
+/// The `cargo:` link directives for OpenSSL, SSL first, then what OpenSSL
+/// itself takes from the system on Windows. Compiled where it is emitted, and
+/// under test, where `tests/build_script.rs` checks the directives on any
+/// platform.
+#[cfg(any(target_os = "windows", test))]
+fn openssl_link_directives(cyclonedds_build: &Path) -> Vec<String> {
+    let libraries = openssl_libraries(cyclonedds_build);
+    let mut directives = Vec::new();
+    if libraries.is_empty() {
+        println!(
+            "cargo:warning=security is on but {} does not name the OpenSSL libraries; \
+             linking `ssl` and `crypto` by name",
+            cyclonedds_build.join("CMakeCache.txt").display()
+        );
+        directives.push("cargo:rustc-link-lib=ssl".to_string());
+        directives.push("cargo:rustc-link-lib=crypto".to_string());
+    }
+    for lib in &libraries {
+        let (Some(dir), Some(name)) = (lib.parent(), lib.file_stem().and_then(OsStr::to_str))
+        else {
+            continue;
+        };
+        directives.push(format!("cargo:rustc-link-search=native={}", dir.display()));
+        // The name as the file carries it, `libssl` for `libssl.lib`: MSVC looks
+        // for `NAME.lib`, so `ssl` would have it look for a file there is not.
+        directives.push(format!("cargo:rustc-link-lib=static={name}"));
+    }
+    directives.push("cargo:rustc-link-lib=crypt32".to_string());
+    directives.push("cargo:rustc-link-lib=advapi32".to_string());
+    directives
+}
+
+/// The OpenSSL libraries named in a CMake cache (`FindOpenSSL` leaves
+/// `OPENSSL_SSL_LIBRARY` and `OPENSSL_CRYPTO_LIBRARY` behind), SSL first.
+#[cfg(any(target_os = "windows", test))]
+fn openssl_libraries(cyclonedds_build: &Path) -> Vec<PathBuf> {
+    let Ok(cache) = std::fs::read_to_string(cyclonedds_build.join("CMakeCache.txt")) else {
+        return Vec::new();
+    };
+    ["OPENSSL_SSL_LIBRARY", "OPENSSL_CRYPTO_LIBRARY"]
+        .into_iter()
+        .filter_map(|key| {
+            let line = cache
+                .lines()
+                .find(|l| l.starts_with(key) && l[key.len()..].starts_with(':'))?;
+            Some(PathBuf::from(line.split_once('=')?.1.trim()))
+        })
+        .filter(|lib| !lib.as_os_str().is_empty())
+        .collect()
+}
+
+/// How CycloneDDS is linked: shared by default, static on Windows (it avoids
+/// MSVC's symbol-export issues) and wherever `CYCLONEDDS_STATIC` asks for it
+/// (the versioned `.so` symlinks need a file system that has symlinks, CIFS
+/// and SMB among those that do not).
+fn build_shared() -> bool {
+    !(cfg!(target_os = "windows") || env::var_os("CYCLONEDDS_STATIC").is_some())
+}
+
+const SECURITY_PLUGINS: [&str; 3] = [
+    "dds_security_auth",
+    "dds_security_crypto",
+    "dds_security_ac",
+];
+
+/// What this script decides about a CycloneDDS build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Settings {
+    security: bool,
+    shared: bool,
+}
+
+impl Settings {
+    fn current() -> Self {
+        Self {
+            security: env::var_os("CARGO_FEATURE_SECURITY").is_some(),
+            shared: build_shared(),
         }
     }
-    None
+
+    /// Left in the build directory once the build is done, to be recognised next time.
+    fn stamp(self) -> String {
+        format!("security={}\nshared={}\n", self.security, self.shared)
+    }
+
+    /// Is the CycloneDDS build in `build_dir` this one: is the library there,
+    /// was it configured with these settings, and are its plugins?
+    ///
+    /// The security plugins are separate files only when the libraries are
+    /// shared; a static build folds them into `ddsc` as object libraries
+    /// (`add_library(dds_security_auth OBJECT ...)` under
+    /// `if(NOT BUILD_SHARED_LIBS)`), so a static build has no plugin file to
+    /// look for. Looking for one there made every build with `security` rebuild.
+    fn satisfied_by(self, build_dir: &Path) -> bool {
+        let stamp_matches = std::fs::read_to_string(build_dir.join(".cargo_features_stamp"))
+            .is_ok_and(|text| text == self.stamp());
+        stamp_matches && find_ddsc_library(build_dir).is_some() && self.plugins_are_there(build_dir)
+    }
+
+    fn plugins_are_there(self, build_dir: &Path) -> bool {
+        !self.security
+            || !self.shared
+            || SECURITY_PLUGINS
+                .iter()
+                .all(|name| find_security_library(build_dir, name).is_some())
+    }
+}
+
+/// One of the four names a shared security plugin takes: `libNAME.so`,
+/// `NAME.so`, `libNAME.dylib`, `NAME.dll`.
+fn is_security_plugin(file_name: &str, name: &str) -> bool {
+    [
+        format!("lib{name}.so"),
+        format!("{name}.so"),
+        format!("lib{name}.dylib"),
+        format!("{name}.dll"),
+    ]
+    .iter()
+    .any(|candidate| candidate == file_name)
 }
 
 fn which_cmake() -> Option<PathBuf> {
@@ -192,48 +298,123 @@ fn which_cmake() -> Option<PathBuf> {
     Some(PathBuf::from(path.lines().next().unwrap_or("").trim()))
 }
 
-/// Remove `const _: () = { ... }` static assertion blocks from a string.
+/// Remove bindgen's layout assertions from the prebuilt bindings.
 ///
-/// These blocks contain size/alignment/offset checks that fail at compile time when
-/// the platform differs from where bindings were generated. They are not needed for
-/// the crate to function correctly.
+/// bindgen writes each one as a `const _: () = { ... };` block made of lines
+/// like
+///
+/// ```text
+///     ["Size of dds_entity_t"][::std::mem::size_of::<dds_entity_t>() - 8usize];
+///     ["Offset of field: dds_sample_info_t::sample_state"]
+///         [::std::mem::offset_of!(dds_sample_info_t, sample_state) - 0usize];
+/// ```
+///
+/// measured on the platform the bindings were generated on, so they do not
+/// compile everywhere. They are dropped here, and `run_abi_probe` checks, per
+/// target, the types the crate touches by value.
+///
+/// A block is dropped only when every line in it is one of those assertion
+/// shapes. The stripper used to count braces from the line that opened a
+/// `const _: () = {` to the line that closed them, which would have taken
+/// every declaration after a block it lost count in. Now anything else inside
+/// such a block, or any `const _` that is not one, fails the build naming the
+/// line. A bindgen that changes the shape has to be taught here, not
+/// discovered by what goes missing from the bindings.
 fn strip_static_assertions_from_str(content: &str) -> String {
     let mut result = String::with_capacity(content.len());
-    let mut depth: i32 = 0;
-    let mut in_assertion = false;
+    // Line the block opened on, and the block's text since.
+    let mut block: Option<(usize, String)> = None;
 
-    for line in content.lines() {
-        if !in_assertion && line.trim().starts_with("const _: () = {") {
-            in_assertion = true;
-            depth = 0;
-            for ch in line.chars() {
-                match ch {
-                    '{' => depth += 1,
-                    '}' => depth -= 1,
-                    _ => {}
+    for (index, line) in content.lines().enumerate() {
+        match &mut block {
+            None if line.trim_start().starts_with("const _:") => {
+                assert!(
+                    line.trim() == "const _: () = {",
+                    "line {}: `const _` item is not a bindgen layout assertion: {line}",
+                    index + 1
+                );
+                block = Some((index + 1, String::new()));
+            }
+            None => {
+                result.push_str(line);
+                result.push('\n');
+            }
+            Some((opened_at, text)) => {
+                if line.trim() == "};" {
+                    assert!(
+                        is_layout_assertion(text),
+                        "line {}: `const _: () = {{` block is not made of layout assertions \
+                         alone; refusing to drop it. Is it new code the bindings need?\n{text}",
+                        opened_at
+                    );
+                    block = None;
+                } else {
+                    text.push_str(line);
+                    text.push(' ');
                 }
             }
-            if depth <= 0 {
-                in_assertion = false;
-            }
-        } else if in_assertion {
-            for ch in line.chars() {
-                match ch {
-                    '{' => depth += 1,
-                    '}' => depth -= 1,
-                    _ => {}
-                }
-            }
-            if depth <= 0 {
-                in_assertion = false;
-            }
-        } else {
-            result.push_str(line);
-            result.push('\n');
         }
     }
-
+    assert!(
+        block.is_none(),
+        "layout assertion block opened on line {} never closes with `}};`",
+        block.map(|(opened_at, _)| opened_at).unwrap_or(0)
+    );
     result
+}
+
+/// Is `block` nothing but `["label"][check];` pairs, the shape bindgen 0.71
+/// writes? A label indexes the check: the index is `0` when the layout is
+/// what was measured and out of range when it is not, so a mismatch fails to
+/// compile. Checks are a size, an alignment or a field offset, each minus
+/// the number that was measured.
+fn is_layout_assertion(block: &str) -> bool {
+    let mut rest = block.trim();
+    while !rest.is_empty() {
+        let Some(after_label) = rest.strip_prefix("[\"") else {
+            return false;
+        };
+        let Some(label_end) = after_label.find("\"]") else {
+            return false;
+        };
+        let Some(after_bracket) = after_label[label_end + 2..].trim_start().strip_prefix('[')
+        else {
+            return false;
+        };
+        let Some(check_end) = after_bracket.find("];") else {
+            return false;
+        };
+        if !is_layout_check(after_bracket[..check_end].trim()) {
+            return false;
+        }
+        rest = after_bracket[check_end + 2..].trim_start();
+    }
+    true
+}
+
+/// `::std::mem::size_of::<T>() - Nusize`, `::std::mem::align_of::<T>() - Nusize`
+/// or `::std::mem::offset_of!(T, field) - Nusize`.
+fn is_layout_check(check: &str) -> bool {
+    let Some((expression, measured)) = check.rsplit_once(" - ") else {
+        return false;
+    };
+    if measured
+        .strip_suffix("usize")
+        .is_none_or(|digits| digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
+    }
+    let Some(expression) = expression.trim().strip_prefix("::std::mem::") else {
+        return false;
+    };
+    match expression.split_once("::<") {
+        Some((name, rest)) => matches!(name, "size_of" | "align_of") && rest.ends_with(">()"),
+        None => {
+            expression.starts_with("offset_of!(")
+                && expression.ends_with(')')
+                && expression.contains(", ")
+        }
+    }
 }
 
 /// `project(CycloneDDS VERSION x.y.z ...)` out of a source tree's CMakeLists.
@@ -325,74 +506,49 @@ fn resolve_cyclonedds_build_dir(source_dir: &Path, out_dir: &Path) -> PathBuf {
 }
 
 fn ensure_cyclonedds_build_ready(source_dir: &Path, build_dir: &Path) {
-    let enable_security = env::var_os("CARGO_FEATURE_SECURITY").is_some();
+    let settings = Settings::current();
     let stamp = build_dir.join(".cargo_features_stamp");
-    let security_libs_present = || {
-        [
-            "dds_security_auth",
-            "dds_security_crypto",
-            "dds_security_ac",
-        ]
-        .iter()
-        .all(|name| find_security_library(build_dir, name).is_some())
-    };
-    let stamp_content = format!(
-        "security={}\nsecurity_libs_present={}\n",
-        enable_security,
-        security_libs_present()
-    );
 
-    // Check if library exists, feature stamp matches, and (when security is
-    // enabled) the dynamic security plugin libraries are present.
-    // If anything changed we must reconfigure/rebuild.
-    if find_ddsc_library(build_dir).is_some() && (!enable_security || security_libs_present()) {
-        if let Ok(existing) = std::fs::read_to_string(&stamp) {
-            if existing == stamp_content {
-                return;
-            }
-        }
-        // Library exists but stamp doesn't match — skip rebuild, just update stamp
-        let _ = std::fs::write(&stamp, &stamp_content);
+    // Rebuild unless the library is there and was configured with these
+    // settings. The settings are part of that because `security` changes
+    // `ddsc` itself (CMake links OpenSSL into it): turning it off has to
+    // rebuild as much as turning it on. An older stamp, from before the
+    // settings were recorded, mismatches once and costs one no-op build.
+    if settings.satisfied_by(build_dir) {
         return;
+    }
+    if settings.security {
+        println!("cargo:warning=DDS Security enabled — ensure OpenSSL is installed");
     }
 
     std::fs::create_dir_all(build_dir)
         .unwrap_or_else(|err| panic!("failed to create {}: {err}", build_dir.display()));
 
-    let shared = if cfg!(target_os = "windows") {
-        "OFF" // Windows: static linking avoids symbol-export issues with MSVC
-    } else if std::env::var_os("CYCLONEDDS_STATIC").is_some() {
-        // Opt-in: build estatico (libddsc.a) evita os symlinks de .so versionada,
-        // necessario em filesystems sem suporte a symlink (ex.: CIFS/SMB) e produz
-        // binario autossuficiente. Requer as libs transitivas (ver emit_link_info).
-        "OFF"
-    } else {
-        "ON"
-    };
-
-    let (security_flag, ssl_flag) = if enable_security {
-        println!("cargo:warning=DDS Security enabled — ensure OpenSSL is installed");
-        ("ON", "ON")
-    } else {
-        ("OFF", "OFF")
-    };
-
+    // Necessario para linkar a .a estatica em executaveis PIE do Rust.
     let mut cmake = Command::new("cmake");
     cmake
         .arg("-S")
         .arg(source_dir)
         .arg("-B")
         .arg(build_dir)
-        .arg(format!("-DBUILD_SHARED_LIBS={}", shared))
-        // Necessario para linkar a .a estatica em executaveis PIE do Rust.
+        .arg(format!(
+            "-DBUILD_SHARED_LIBS={}",
+            if settings.shared { "ON" } else { "OFF" }
+        ))
         .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
         .arg("-DBUILD_TESTING=OFF")
         .arg("-DBUILD_IDLC=OFF")
         .arg("-DBUILD_DDSPERF=OFF")
         .arg("-DBUILD_EXAMPLES=OFF")
         .arg("-DENABLE_LTO=OFF")
-        .arg(format!("-DENABLE_SECURITY={}", security_flag))
-        .arg(format!("-DENABLE_SSL={}", ssl_flag));
+        .arg(format!(
+            "-DENABLE_SECURITY={}",
+            if settings.security { "ON" } else { "OFF" }
+        ))
+        .arg(format!(
+            "-DENABLE_SSL={}",
+            if settings.security { "ON" } else { "OFF" }
+        ));
 
     run(&mut cmake, "configure bundled CycloneDDS");
     run(
@@ -406,15 +562,11 @@ fn ensure_cyclonedds_build_ready(source_dir: &Path, build_dir: &Path) {
         "build bundled CycloneDDS",
     );
 
-    if enable_security {
-        // The security plugins are loaded dynamically by CycloneDDS at runtime.
-        // Without building them here, participants configured with DDS Security
-        // fail to load the authentication/crypto/access-control shared libraries.
-        for target in [
-            "dds_security_auth",
-            "dds_security_crypto",
-            "dds_security_ac",
-        ] {
+    if settings.security {
+        // With shared libraries CycloneDDS loads the security plugins at run
+        // time and they have to exist as files. With static ones they are
+        // object libraries: building the targets adds them to `ddsc`.
+        for target in SECURITY_PLUGINS {
             run(
                 Command::new("cmake")
                     .arg("--build")
@@ -435,7 +587,7 @@ fn ensure_cyclonedds_build_ready(source_dir: &Path, build_dir: &Path) {
     );
 
     // Write feature stamp so we can detect feature changes on subsequent builds.
-    std::fs::write(&stamp, stamp_content)
+    std::fs::write(&stamp, settings.stamp())
         .unwrap_or_else(|err| panic!("failed to write feature stamp: {err}"));
 }
 
@@ -473,7 +625,6 @@ fn find_ddsc_library(build_dir: &Path) -> Option<(PathBuf, &'static str)> {
 }
 
 fn find_security_library(build_dir: &Path, name: &str) -> Option<PathBuf> {
-    let lib_name = format!("lib{}.so", name);
     let mut stack = vec![build_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let entries = std::fs::read_dir(&dir).ok()?;
@@ -483,7 +634,7 @@ fn find_security_library(build_dir: &Path, name: &str) -> Option<PathBuf> {
                 stack.push(path);
                 continue;
             }
-            if path.file_name()?.to_str()? == lib_name {
+            if is_security_plugin(path.file_name()?.to_str()?, name) {
                 return Some(path);
             }
         }
@@ -560,11 +711,29 @@ int main(void) {
     printf("pub const PROBE_PUBLICATION_MATCHED_SIZE: usize = %zu;\n", sizeof(dds_publication_matched_status_t));
     printf("pub const PROBE_SUBSCRIPTION_MATCHED_SIZE: usize = %zu;\n", sizeof(dds_subscription_matched_status_t));
 
+    /* Built-in topic samples. cyclonedds/src/builtin.rs mirrors these three by
+       hand and reads the samples CycloneDDS hands out through the mirrors. */
+    printf("pub const PROBE_BUILTINTOPIC_PARTICIPANT_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_participant_t));
+    printf("pub const PROBE_OFF_BUILTIN_PARTICIPANT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_participant_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_PARTICIPANT_QOS: usize = %zu;\n", offsetof(dds_builtintopic_participant_t, qos));
+    printf("pub const PROBE_BUILTINTOPIC_TOPIC_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_topic_t));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_KEY: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_TOPIC_NAME: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, topic_name));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_TYPE_NAME: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, type_name));
+    printf("pub const PROBE_OFF_BUILTIN_TOPIC_QOS: usize = %zu;\n", offsetof(dds_builtintopic_topic_t, qos));
+    printf("pub const PROBE_BUILTINTOPIC_ENDPOINT_SIZE: usize = %zu;\n", sizeof(dds_builtintopic_endpoint_t));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, key));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_KEY: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, participant_key));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_INSTANCE_HANDLE: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, participant_instance_handle));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_TOPIC_NAME: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, topic_name));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_TYPE_NAME: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, type_name));
+    printf("pub const PROBE_OFF_BUILTIN_ENDPOINT_QOS: usize = %zu;\n", offsetof(dds_builtintopic_endpoint_t, qos));
+
     return 0;
 }
 "#;
 
-fn run_abi_probe(probe_ctx: Option<&(PathBuf, PathBuf)>, out_dir: &Path) {
+fn run_abi_probe(cyclonedds_src: &Path, cyclonedds_build: &Path, out_dir: &Path) {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let probe_out = out_dir.join("abi_probe.rs");
     let host = env::var("HOST").expect("HOST");
@@ -584,16 +753,6 @@ fn run_abi_probe(probe_ctx: Option<&(PathBuf, PathBuf)>, out_dir: &Path) {
         return;
     }
 
-    let Some((cyclonedds_src, cyclonedds_build)) = probe_ctx else {
-        // Sem fonte vendored (biblioteca de sistema): não há headers
-        // versionados garantidos para o probe — falha explícita e clara.
-        panic!(
-            "FFI-ABI-008: ABI probe requer a fonte vendored do CycloneDDS \
-             (CYCLONEDDS_SRC ou vendor/cyclonedds). Uso de biblioteca de \
-             sistema não é uma configuração suportada neste workspace."
-        );
-    };
-
     // Cache: re-roda só se o probe.c mudou ou a saída não existe.
     let stamp_path = out_dir.join("abi_probe.stamp");
     let stamp_new = format!("{target}|{:x}", {
@@ -606,6 +765,11 @@ fn run_abi_probe(probe_ctx: Option<&(PathBuf, PathBuf)>, out_dir: &Path) {
     if probe_out.exists() && std::fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp_new) {
         return;
     }
+    assert!(
+        which_cmake().is_some(),
+        "FFI-ABI-008: cmake not found; the ABI probe is a C program, compiled and run on \
+         this machine at build time"
+    );
 
     // Include dirs: fonte + headers gerados pelo build nativo.
     let candidates = [
@@ -694,4 +858,258 @@ fn run_abi_probe(probe_ctx: Option<&(PathBuf, PathBuf)>, out_dir: &Path) {
         "cargo:warning=ABI probe OK para {target} ({} bytes de checks)",
         stdout.len()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory of the test's own under the temp dir, gone when it ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "cyclonedds-rust-sys-build-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create scratch directory");
+            Scratch(dir)
+        }
+
+        fn file(&self, relative: &str) -> PathBuf {
+            let path = self.0.join(relative);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create directory");
+            std::fs::write(&path, b"").expect("write file");
+            path
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn prebuilt() -> String {
+        std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/prebuilt_bindings.rs"),
+        )
+        .expect("read the prebuilt bindings")
+    }
+
+    #[test]
+    fn the_prebuilt_bindings_lose_their_layout_assertions_and_nothing_else() {
+        let content = prebuilt();
+        let stripped = strip_static_assertions_from_str(&content);
+
+        let assertions = content
+            .lines()
+            .filter(|line| line.trim() == "const _: () = {")
+            .count();
+        assert!(
+            assertions > 0,
+            "the prebuilt bindings carry no layout assertions any more; this test is out of date"
+        );
+        assert!(
+            !stripped.contains("const _:"),
+            "a layout assertion survived"
+        );
+        assert!(
+            stripped.lines().count() < content.lines().count(),
+            "nothing was stripped"
+        );
+
+        // Every surviving line is a line of the original, in order: the strip
+        // only ever skipped lines, and what it skipped came in whole blocks.
+        let mut original = content.lines();
+        for line in stripped.lines() {
+            assert!(
+                original.any(|candidate| candidate == line),
+                "a line that is not in the prebuilt bindings: {line}"
+            );
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "is not made of layout assertions alone")]
+    fn a_declaration_inside_an_assertion_block_is_not_dropped() {
+        // What a brace count that lost its place used to do silently.
+        strip_static_assertions_from_str(
+            "const _: () = {\n\
+             \x20   [\"Size of A\"][::std::mem::size_of::<A>() - 4usize];\n\
+             \x20   pub fn hidden() {}\n\
+             };\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "line 3: `const _` item is not a bindgen layout assertion")]
+    fn any_other_const_item_is_refused_by_its_line() {
+        strip_static_assertions_from_str("pub struct A;\n\nconst _: () = assert!(1 == 1);\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "never closes")]
+    fn a_block_that_never_closes_is_refused() {
+        strip_static_assertions_from_str(
+            "const _: () = {\n    [\"Size of A\"][::std::mem::size_of::<A>() - 4usize];\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "is not made of layout assertions alone")]
+    fn the_assert_style_of_older_bindgens_is_refused_rather_than_guessed() {
+        strip_static_assertions_from_str(
+            "const _: () = {\n    assert!(::std::mem::size_of::<A>() == 4usize);\n};\n",
+        );
+    }
+
+    #[test]
+    fn a_brace_in_a_label_does_not_carry_the_strip_past_the_block() {
+        let bindings = "const _: () = {\n\
+                        \x20   [\"Size of {A\"][::std::mem::size_of::<A>() - 4usize];\n\
+                        };\n\
+                        pub struct A {\n    pub x: u32,\n}\n";
+        assert_eq!(
+            strip_static_assertions_from_str(bindings),
+            "pub struct A {\n    pub x: u32,\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_static_build_does_not_look_for_plugin_files() {
+        // The plugins are object libraries inside `ddsc`: there is no file.
+        let scratch = Scratch::new("static-security");
+        scratch.file("lib/libddsc.a");
+        let settings = Settings {
+            security: true,
+            shared: false,
+        };
+        std::fs::write(scratch.0.join(".cargo_features_stamp"), settings.stamp()).expect("stamp");
+
+        assert!(
+            settings.satisfied_by(&scratch.0),
+            "a static build with security was rebuilt every time"
+        );
+    }
+
+    #[test]
+    fn a_shared_build_needs_its_plugin_files() {
+        let scratch = Scratch::new("shared-security");
+        scratch.file("lib/libddsc.so");
+        let settings = Settings {
+            security: true,
+            shared: true,
+        };
+        std::fs::write(scratch.0.join(".cargo_features_stamp"), settings.stamp()).expect("stamp");
+        assert!(
+            !settings.satisfied_by(&scratch.0),
+            "the plugins are missing"
+        );
+
+        scratch.file("bin/dds_security_auth.dll");
+        scratch.file("bin/libdds_security_crypto.dylib");
+        scratch.file("bin/libdds_security_ac.so");
+        assert!(settings.satisfied_by(&scratch.0));
+    }
+
+    #[test]
+    fn a_build_made_with_other_settings_is_not_this_one() {
+        let scratch = Scratch::new("stamp");
+        scratch.file("ddsc.lib");
+        let without_security = Settings {
+            security: false,
+            shared: false,
+        };
+        let with_security = Settings {
+            security: true,
+            shared: false,
+        };
+
+        let stamp = scratch.0.join(".cargo_features_stamp");
+        std::fs::write(&stamp, with_security.stamp()).expect("stamp");
+        assert!(
+            !without_security.satisfied_by(&scratch.0),
+            "security turned off after it was on: ddsc still carries OpenSSL"
+        );
+        std::fs::write(&stamp, "security=false\nsecurity_libs_present=false\n").expect("stamp");
+        assert!(
+            !without_security.satisfied_by(&scratch.0),
+            "a stamp from before the settings were recorded"
+        );
+        std::fs::write(&stamp, without_security.stamp()).expect("stamp");
+        assert!(without_security.satisfied_by(&scratch.0));
+        std::fs::remove_file(scratch.0.join("ddsc.lib")).expect("remove library");
+        assert!(
+            !without_security.satisfied_by(&scratch.0),
+            "no library at all"
+        );
+    }
+
+    #[test]
+    fn the_plugins_go_by_every_name_they_take() {
+        for name in [
+            "libdds_security_auth.so",
+            "dds_security_auth.so",
+            "libdds_security_auth.dylib",
+            "dds_security_auth.dll",
+        ] {
+            assert!(is_security_plugin(name, "dds_security_auth"), "{name}");
+        }
+        assert!(!is_security_plugin(
+            "dds_security_auth.lib",
+            "dds_security_auth"
+        ));
+        assert!(!is_security_plugin(
+            "libdds_security_ac.so",
+            "dds_security_auth"
+        ));
+    }
+
+    #[test]
+    fn the_openssl_libraries_are_read_out_of_the_cmake_cache() {
+        let scratch = Scratch::new("openssl");
+        assert!(openssl_libraries(&scratch.0).is_empty(), "no cache yet");
+
+        std::fs::write(
+            scratch.0.join("CMakeCache.txt"),
+            "// generated by CMake\n\
+             OPENSSL_SSL_LIBRARY:FILEPATH=C:/OpenSSL/lib/VC/x64/MT/libssl.lib\n\
+             OPENSSL_CRYPTO_LIBRARY:STRING=C:/OpenSSL/lib/VC/x64/MT/libcrypto.lib\n\
+             OPENSSL_INCLUDE_DIR:PATH=C:/OpenSSL/include\n",
+        )
+        .expect("cache");
+
+        assert_eq!(
+            openssl_libraries(&scratch.0),
+            [
+                PathBuf::from("C:/OpenSSL/lib/VC/x64/MT/libssl.lib"),
+                PathBuf::from("C:/OpenSSL/lib/VC/x64/MT/libcrypto.lib")
+            ]
+        );
+        assert_eq!(
+            openssl_link_directives(&scratch.0),
+            [
+                "cargo:rustc-link-search=native=C:/OpenSSL/lib/VC/x64/MT",
+                "cargo:rustc-link-lib=static=libssl",
+                "cargo:rustc-link-search=native=C:/OpenSSL/lib/VC/x64/MT",
+                "cargo:rustc-link-lib=static=libcrypto",
+                "cargo:rustc-link-lib=crypt32",
+                "cargo:rustc-link-lib=advapi32",
+            ]
+        );
+    }
+
+    #[test]
+    fn without_a_cache_openssl_is_linked_by_the_names_used_elsewhere() {
+        let scratch = Scratch::new("openssl-fallback");
+        let directives = openssl_link_directives(&scratch.0);
+        assert_eq!(directives.len(), 4, "{directives:?}");
+        assert_eq!(
+            &directives[..2],
+            ["cargo:rustc-link-lib=ssl", "cargo:rustc-link-lib=crypto"]
+        );
+    }
 }

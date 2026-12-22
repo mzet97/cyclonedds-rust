@@ -10,6 +10,55 @@ use std::marker::PhantomData;
 use std::ptr;
 use std::sync::Arc;
 
+/// A loan taken by `dds_read`/`dds_take` (and their `*_next` forms), returned
+/// to CycloneDDS when dropped.
+///
+/// Between the read and the return every sample goes through `T::clone_out` --
+/// user code for any manual `impl DdsType` -- and a panic there used to skip
+/// the return: the batch then stayed in the reader's loan pool (`rd->m_loans`)
+/// until the reader was deleted. [`Loan`] already does this for the loan API.
+/// The copying paths must not allocate per read, so this type holds a handle,
+/// a pointer and a count, and nothing else.
+///
+/// Returning the loan parks it in the reader's heap-loan cache
+/// (`rd->m_heap_loan_cache`), where CycloneDDS keeps returned loans for reuse
+/// until the next read completes. That is bounded by one batch and is the same
+/// retention a read that returns the loan explicitly leaves behind.
+pub(crate) struct LoanGuard {
+    reader: dds_entity_t,
+    buf: *mut *mut std::ffi::c_void,
+    len: i32,
+}
+
+impl LoanGuard {
+    /// # Safety
+    ///
+    /// `buf[0..len]` must be exactly what a successful read on `reader` loaned
+    /// -- loaned pointers, no gaps before the first null -- and not returned
+    /// yet, and `buf` must outlive the guard.
+    pub(crate) unsafe fn new(
+        reader: dds_entity_t,
+        buf: *mut *mut std::ffi::c_void,
+        len: usize,
+    ) -> Self {
+        Self {
+            reader,
+            buf,
+            len: len.min(i32::MAX as usize) as i32,
+        }
+    }
+}
+
+impl Drop for LoanGuard {
+    fn drop(&mut self) {
+        // The reader is alive: a guard only exists inside a method that holds
+        // `&self`. A failure here has nowhere to go -- the explicit return used
+        // to discard it too.
+        if self.len > 0 {
+            unsafe { dds_return_loan(self.reader, self.buf, self.len) };
+        }
+    }
+}
 /// A typed DDS DataReader that receives samples of type `T`.
 pub struct DataReader<T: DdsType> {
     inner: Arc<OwnedEntity>,
@@ -130,11 +179,24 @@ impl<T: DdsType> DataReader<T> {
 
     // ── Existing Vec<T>-returning methods (kept for backward compat) ──
 
+    /// Reads the samples in the reader's history, oldest first, at most 256
+    /// per call, and marks them read.
+    ///
+    /// A sample that was read before comes back again: CycloneDDS reads every
+    /// sample state when a read comes without a mask, and this one passes
+    /// none. [`DataReader::read_next`] and [`DataReader::read_mask`] with
+    /// `cyclonedds_rust_sys::DDS_NOT_READ_SAMPLE_STATE` are the ones that skip
+    /// them.
+    ///
+    /// A sample that cannot be converted is skipped, not an error.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub fn read(&self) -> DdsResult<Vec<T>> {
         self.read_impl(false)
     }
 
+    /// Removes the samples in the reader's history, oldest first, at most 256
+    /// per call, whatever their state. A sample that cannot be converted is
+    /// skipped, not an error.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self)))]
     pub fn take(&self) -> DdsResult<Vec<T>> {
         self.read_impl(true)
@@ -172,6 +234,10 @@ impl<T: DdsType> DataReader<T> {
                 return Err(DdsError::from(n));
             }
             let n = (n as usize).min(MAX_SAMPLES);
+            // Declared after the buffers, so it is dropped before them.
+            // SAFETY: `samples[0..n]` are the pointers `dds_read`/`dds_take`
+            // just loaned, not yet returned.
+            let _loan = LoanGuard::new(self.entity(), samples.as_mut_ptr(), n);
 
             let mut result = Vec::with_capacity(n);
             for i in 0..n {
@@ -192,29 +258,37 @@ impl<T: DdsType> DataReader<T> {
                 }
             }
 
-            let _ = dds_return_loan(self.entity(), samples.as_mut_ptr(), n as i32);
             Ok(result)
         }
     }
 
     // ── Zero-copy Loan<T>-returning methods ──
 
-    /// Zero-copy read. Returns a `Loan<T>` that auto-returns the loan on drop.
+    /// Zero-copy read: the samples in the reader's history, oldest first, at
+    /// most 256 per call, marked read. Returns a `Loan<T>` that auto-returns
+    /// the loan on drop. What was read before comes back again, as in
+    /// [`DataReader::read`].
     pub fn read_loan(&self) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(false, 0, 0, false, false)
     }
 
-    /// Zero-copy take. Returns a `Loan<T>` that auto-returns the loan on drop.
+    /// Zero-copy take: removes the samples in the reader's history, oldest
+    /// first, at most 256 per call, whatever their state. Returns a `Loan<T>`
+    /// that auto-returns the loan on drop.
     pub fn take_loan(&self) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(true, 0, 0, false, false)
     }
 
-    /// Read samples for a specific instance handle (zero-copy).
+    /// Read for one instance: its samples in the history, oldest first, at
+    /// most 256 per call, marked read. A call that wants the current state of
+    /// the instance can be repeated -- what was read before comes back again,
+    /// as in [`DataReader::read`].
     pub fn read_instance(&self, handle: dds_instance_handle_t) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(false, handle, 0, true, false)
     }
 
-    /// Take samples for a specific instance handle (zero-copy).
+    /// Take for one instance: removes its samples in the history, whatever
+    /// their state.
     pub fn take_instance(&self, handle: dds_instance_handle_t) -> DdsResult<Loan<'_, T>> {
         self.loan_impl(true, handle, 0, true, false)
     }
@@ -314,7 +388,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             Ok(Loan::new(samples, infos, n, self))
         }
@@ -373,7 +447,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             Ok(Loan::new(samples, infos, n, self))
         }
@@ -392,17 +466,16 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            if n == 0 || !info.valid_data || sample.is_null() {
-                let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
+            if n == 0 {
                 return Ok(None);
             }
-            let decoded = T::clone_out(sample as *const T);
-            // Return the loan before propagating: `?` here would leak it.
-            let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
-            Ok(Some(Sample {
-                data: decoded?,
-                info,
-            }))
+            // SAFETY: `dds_read_next` loaned exactly one sample into `sample`.
+            let _loan = LoanGuard::new(self.entity(), &mut sample, 1);
+            if !info.valid_data || sample.is_null() {
+                return Ok(None);
+            }
+            let data = T::clone_out(sample as *const T)?;
+            Ok(Some(Sample { data, info }))
         }
     }
 
@@ -419,17 +492,16 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            if n == 0 || !info.valid_data || sample.is_null() {
-                let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
+            if n == 0 {
                 return Ok(None);
             }
-            let decoded = T::clone_out(sample as *const T);
-            // Return the loan before propagating: `?` here would leak it.
-            let _ = dds_return_loan(self.entity(), &mut sample as *mut _, 1);
-            Ok(Some(Sample {
-                data: decoded?,
-                info,
-            }))
+            // SAFETY: `dds_take_next` loaned exactly one sample into `sample`.
+            let _loan = LoanGuard::new(self.entity(), &mut sample, 1);
+            if !info.valid_data || sample.is_null() {
+                return Ok(None);
+            }
+            let data = T::clone_out(sample as *const T)?;
+            Ok(Some(Sample { data, info }))
         }
     }
 
@@ -590,7 +662,7 @@ impl<T: DdsType> DataReader<T> {
             if n < 0 {
                 return Err(DdsError::from(n));
             }
-            let n = n as usize;
+            let n = (n as usize).min(max_samples);
 
             let mut result = Vec::with_capacity(n);
             for i in 0..n {

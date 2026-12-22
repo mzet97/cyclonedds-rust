@@ -1,6 +1,6 @@
 use cyclonedds::*;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn unique_name(prefix: &str) -> String {
     let nanos = SystemTime::now()
@@ -291,6 +291,32 @@ fn test_topic_creation() {
     let participant = DomainParticipant::new(0).unwrap();
     let topic: Result<Topic<HelloWorld>, _> = participant.create_topic("test_topic_creation");
     assert!(topic.is_ok(), "Failed to create topic: {:?}", topic.err());
+}
+
+#[test]
+fn test_get_children_lists_every_child() {
+    // `dds_get_children` used to come back with a partial list once the
+    // parent had more than 64 children, and no error.
+    let participant = DomainParticipant::new(0).unwrap();
+    let mut topics = Vec::new();
+    for _ in 0..70 {
+        topics.push(
+            participant
+                .create_topic::<HelloWorld>(&unique_name("test_children"))
+                .unwrap(),
+        );
+    }
+    let children = participant.get_children().unwrap();
+    assert!(
+        children.len() >= topics.len(),
+        "{} of {} children listed",
+        children.len(),
+        topics.len()
+    );
+    for topic in &topics {
+        let handle = topic.entity();
+        assert!(children.contains(&handle), "child {handle} missing");
+    }
 }
 
 #[test]
@@ -3907,4 +3933,45 @@ async fn test_async_take_aiter() {
     let samples = batch.unwrap().unwrap();
     assert!(!samples.is_empty(), "Expected at least one sample");
     assert_eq!(samples[0].id, 42);
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn test_async_aiter_batch_caps_max_samples() {
+    use futures_util::StreamExt;
+
+    let participant = DomainParticipant::new(0).unwrap();
+    let publisher = Publisher::new(&participant).unwrap();
+    let subscriber = Subscriber::new(&participant).unwrap();
+    let topic = participant
+        .create_topic::<HelloWorld>("test_async_aiter_batch_cap")
+        .unwrap();
+    let writer = DataWriter::<HelloWorld>::new(&publisher, &topic).unwrap();
+    let reader = DataReader::<HelloWorld>::new(&subscriber, &topic).unwrap();
+
+    // A sample has to be waiting: the stream only reads when the waitset
+    // wakes, and yields an empty batch on a timeout without reading.
+    thread::sleep(Duration::from_millis(500));
+    writer
+        .write(&HelloWorld {
+            id: 42,
+            message: [0u8; 256],
+        })
+        .unwrap();
+
+    // `usize::MAX` used to size two vectors of 4 294 967 295 entries before
+    // the read. Now it is a batch like any other.
+    let stream = reader.read_aiter_batch_timeout(usize::MAX, 100_000_000);
+    futures_util::pin_mut!(stream);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let batch = stream.next().await;
+        assert!(batch.is_some(), "Expected a batch from the stream");
+        let samples = batch.unwrap().unwrap();
+        if !samples.is_empty() {
+            assert_eq!(samples[0].id, 42);
+            break;
+        }
+        assert!(Instant::now() < deadline, "sample not read within 10 s");
+    }
 }

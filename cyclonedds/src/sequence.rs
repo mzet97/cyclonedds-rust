@@ -80,9 +80,26 @@ impl<T: Clone> DdsSequence<T> {
     ///
     /// `raw` must point to a valid CycloneDDS in-memory sequence instance whose
     /// buffer and length fields describe readable elements of type `T`.
+    /// Fallible counterpart of [`DdsSequence::clone_from_raw`].
+    ///
+    /// # Safety
+    ///
+    /// The requirement of [`DdsSequence::clone_from_raw`] applies unchanged.
+    pub unsafe fn try_clone_from_raw(raw: *const Self) -> DdsResult<Self> {
+        Self::from_slice((*raw).as_slice())
+    }
+
+    /// # Safety
+    ///
+    /// `raw` must point to a valid CycloneDDS in-memory sequence instance whose
+    /// buffer and length fields describe readable elements of type `T`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the clone cannot be allocated ([`DdsError::OutOfMemory`]).
+    /// [`DdsSequence::try_clone_from_raw`] returns the error instead.
     pub unsafe fn clone_from_raw(raw: *const Self) -> Self {
-        let raw = &*raw;
-        Self::from_slice(raw.as_slice()).expect("failed to clone DDS sequence")
+        Self::try_clone_from_raw(raw).expect("failed to clone DDS sequence")
     }
 
     pub fn to_vec(&self) -> Vec<T> {
@@ -180,6 +197,10 @@ impl<T> Drop for DdsSequence<T> {
     }
 }
 
+// SAFETY: the sequence owns its buffer, allocated through `dds_alloc` and
+// freed in `Drop`, and lends it out only as a shared slice. Moving the
+// sequence moves the only owner, which `T: Send` makes sound; sharing it
+// lends `&[T]`, which `T: Sync` makes sound.
 unsafe impl<T: Send> Send for DdsSequence<T> {}
 unsafe impl<T: Sync> Sync for DdsSequence<T> {}
 
@@ -310,9 +331,46 @@ impl<T: Clone, const N: usize> DdsBoundedSequence<T, N> {
     /// `raw` must point to a valid CycloneDDS in-memory bounded sequence
     /// instance whose buffer and length fields describe readable elements of
     /// type `T`.
-    pub unsafe fn clone_from_raw(raw: *const Self) -> Self {
+    /// Fallible counterpart of [`DdsBoundedSequence::clone_from_raw`].
+    ///
+    /// The length is checked against the bound before the buffer is read.
+    /// CycloneDDS keeps the instances it hands out within the bound on its
+    /// own: `dds_write` refuses a longer sequence (`dds_stream_getsize_seq`)
+    /// and a payload that arrives with one is dropped before it becomes a
+    /// sample (`normalize_seq`). A length over `N` here means an instance
+    /// built by hand, and gives [`DdsError::BadParameter`]; an allocation
+    /// failure gives [`DdsError::OutOfMemory`].
+    ///
+    /// # Safety
+    ///
+    /// `raw` must point to a valid CycloneDDS in-memory bounded sequence
+    /// instance whose buffer holds readable elements of type `T`: as many as
+    /// its length says while that is within the bound, `N` otherwise.
+    pub unsafe fn try_clone_from_raw(raw: *const Self) -> DdsResult<Self> {
         let raw = &*raw;
-        Self::from_slice(raw.as_slice()).expect("failed to clone bounded DDS sequence")
+        if raw.len() > N {
+            return Err(DdsError::BadParameter(format!(
+                "bounded DDS sequence capacity exceeded: len={} bound={}",
+                raw.len(),
+                N
+            )));
+        }
+        Self::from_slice(raw.as_slice())
+    }
+
+    /// # Safety
+    ///
+    /// The requirement of [`DdsBoundedSequence::try_clone_from_raw`] applies
+    /// unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the instance claims more elements than the bound
+    /// ([`DdsError::BadParameter`]) or when the clone cannot be allocated
+    /// ([`DdsError::OutOfMemory`]). [`DdsBoundedSequence::try_clone_from_raw`]
+    /// returns the errors instead.
+    pub unsafe fn clone_from_raw(raw: *const Self) -> Self {
+        Self::try_clone_from_raw(raw).expect("failed to clone bounded DDS sequence")
     }
 
     pub fn to_vec(&self) -> Vec<T> {
@@ -327,6 +385,8 @@ impl<T, const N: usize> Default for DdsBoundedSequence<T, N> {
 }
 
 impl<T: Clone, const N: usize> Clone for DdsBoundedSequence<T, N> {
+    // Cannot fail for an owned value: every constructor keeps the length
+    // within the bound.
     fn clone(&self) -> Self {
         Self::from_slice(self.as_slice()).expect("failed to clone bounded DDS sequence")
     }
@@ -369,6 +429,10 @@ impl<T, const N: usize> Drop for DdsBoundedSequence<T, N> {
     }
 }
 
+// SAFETY: the sequence owns its buffer, allocated through `dds_alloc` and
+// freed in `Drop`, and lends it out only as a shared slice. Moving the
+// sequence moves the only owner, which `T: Send` makes sound; sharing it
+// lends `&[T]`, which `T: Sync` makes sound.
 unsafe impl<T: Send, const N: usize> Send for DdsBoundedSequence<T, N> {}
 unsafe impl<T: Sync, const N: usize> Sync for DdsBoundedSequence<T, N> {}
 
@@ -412,3 +476,102 @@ impl_primitive_sequence_element!(
 );
 impl_primitive_sequence_element!(bool, crate::TYPE_SEQ | crate::SUBTYPE_BLN);
 impl_primitive_sequence_element!(DdsString, crate::TYPE_SEQ | crate::SUBTYPE_STR);
+
+#[cfg(test)]
+mod tests {
+    use super::{DdsBoundedSequence, DdsSequence};
+    use crate::DdsError;
+    use cyclonedds_rust_sys::{dds_alloc, dds_free};
+    use std::ffi::c_void;
+
+    const BOUND: usize = 4;
+
+    /// A CycloneDDS-allocated buffer the caller frees by hand.
+    fn raw_buffer(values: &[i32]) -> *mut i32 {
+        // SAFETY: `dds_alloc` returns a block of the size asked for, or null.
+        let buffer = unsafe { dds_alloc(std::mem::size_of_val(values)) } as *mut i32;
+        assert!(!buffer.is_null());
+        for (idx, value) in values.iter().enumerate() {
+            // SAFETY: the buffer holds `values.len()` elements.
+            unsafe { buffer.add(idx).write(*value) };
+        }
+        buffer
+    }
+
+    fn raw_sequence(values: &[i32]) -> DdsSequence<i32> {
+        DdsSequence {
+            _maximum: values.len() as u32,
+            _length: values.len() as u32,
+            _buffer: raw_buffer(values),
+            _release: false,
+        }
+    }
+
+    fn raw_bounded(values: &[i32], length: usize) -> DdsBoundedSequence<i32, BOUND> {
+        DdsBoundedSequence {
+            _maximum: BOUND as u32,
+            _length: length as u32,
+            _buffer: raw_buffer(values),
+            _release: false,
+        }
+    }
+
+    fn free(raw: &DdsSequence<i32>) {
+        // SAFETY: the buffer came from `dds_alloc` and is freed once.
+        unsafe { dds_free(raw._buffer as *mut c_void) };
+    }
+
+    fn free_bounded(raw: &DdsBoundedSequence<i32, BOUND>) {
+        // SAFETY: the buffer came from `dds_alloc` and is freed once.
+        unsafe { dds_free(raw._buffer as *mut c_void) };
+    }
+
+    #[test]
+    fn unbounded_sequence_clones() {
+        let raw = raw_sequence(&[7, 8, 9]);
+        // SAFETY: `raw` is a valid sequence instance.
+        let cloned = unsafe { DdsSequence::<i32>::try_clone_from_raw(&raw) }.unwrap();
+        free(&raw);
+        assert_eq!(cloned.to_vec(), vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn unbounded_sequence_clones_an_empty_instance() {
+        let raw = DdsSequence::<i32>::new();
+        // SAFETY: `raw` is a valid, empty sequence instance.
+        let cloned = unsafe { DdsSequence::<i32>::try_clone_from_raw(&raw) }.unwrap();
+        assert!(cloned.is_empty());
+    }
+
+    #[test]
+    fn bounded_sequence_clones_up_to_the_bound() {
+        let raw = raw_bounded(&[1, 2, 3, 4], BOUND);
+        // SAFETY: `raw` is a valid bounded sequence instance.
+        let cloned = unsafe { DdsBoundedSequence::<i32, BOUND>::try_clone_from_raw(&raw) }.unwrap();
+        free_bounded(&raw);
+        assert_eq!(cloned.to_vec(), vec![1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn bounded_sequence_rejects_a_length_over_the_bound() {
+        // An instance built by hand: it claims six elements, the buffer really
+        // holds them, but the bound is four. CycloneDDS itself never hands out
+        // such an instance: `dds_write` refuses the sample and a payload that
+        // arrives with one is dropped before it becomes a sample.
+        let raw = raw_bounded(&[1, 2, 3, 4, 5, 6], 6);
+        // SAFETY: `raw` is a valid bounded sequence instance.
+        let err =
+            unsafe { DdsBoundedSequence::<i32, BOUND>::try_clone_from_raw(&raw) }.unwrap_err();
+        free_bounded(&raw);
+        assert!(matches!(err, DdsError::BadParameter(_)), "{err:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "failed to clone bounded DDS sequence")]
+    fn infallible_clone_panics_over_the_bound() {
+        let raw = raw_bounded(&[1, 2, 3, 4, 5], 5);
+        // SAFETY: `raw` is a valid bounded sequence instance. Its buffer leaks:
+        // the panic skips the free, which is fine in a test.
+        let _ = unsafe { DdsBoundedSequence::<i32, BOUND>::clone_from_raw(&raw) };
+    }
+}

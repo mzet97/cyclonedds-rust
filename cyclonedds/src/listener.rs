@@ -46,6 +46,11 @@ struct ListenerInner {
     _closures: Box<ListenerClosures>,
 }
 
+// SAFETY: `ptr` is an opaque CycloneDDS listener that this value owns and
+// deletes in `Drop`; Rust never dereferences it. The closures behind it are
+// `Arc<dyn Fn(..) + Send + Sync>`. CycloneDDS invokes them from its own
+// threads and takes a listener from any thread, so the value has to be
+// able to cross threads and to be shared between them.
 unsafe impl Send for ListenerInner {}
 unsafe impl Sync for ListenerInner {}
 
