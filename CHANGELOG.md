@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-23
+
+### Added
+
+- **Regression tests for `Option<DdsString>`** (issue #89): a round-trip of
+  `Some`/`None`, an `ops_vs_idlc` case asserting `OP_ADR | OP_FLAG_OPT | TYPE_STR`
+  with no `EXT`, and an abandoned-loan case. The derive already emitted the
+  inline `DdsString` layout for this spelling; the tests pin it.
+
+### Changed
+
+- **Workspace version `3.2.1`.** `cyclonedds`, `cyclonedds-derive`,
+  `cyclonedds-build`, `cyclonedds-idlc`, `cyclonedds-cli` and `cargo-cyclonedds`
+  are published at `3.2.1`; `cargo-cyclonedds` catches up from `3.1.2`.
+- **Dependencies:** `tokio` 1.54.1 → 1.54.2, `tracing` 0.1.44 → 0.1.45,
+  `tracing-attributes` 0.1.31 → 0.1.32, `tracing-subscriber` 0.3.23 → 0.3.24,
+  `ctrlc` 3.5.3 → 3.5.4; `sigstore/cosign-installer`, `taiki-e/install-action`
+  and `github/codeql-action` (init + analyze) moved to their current pinned SHAs.
+- **`cyclonedds-proto` 0.1.0 and `cyclonedds-wasm` 0.2.0 are published** at these
+  versions for the first time; the WASM bridge, consumer, guest and demo crates
+  stay internal.
+- **Documentation:** `README.md`, `AGENTS.md` and `SECURITY.md` no longer point at
+  `3.0.0-alpha.3` / `3.1.3`; `docs/type-system.md` documents optional strings.
+
+### Fixed
+
+- **Stale internal version requirements:** `cargo-cyclonedds` required
+  `cyclonedds-build` `3.2.0` by hand, `dds-wasm-bridge` and `dds-wasm-e2e`
+  required `cyclonedds` `3.0.0`, and `cyclonedds-test-suite` required
+  `cyclonedds-rust-sys` `1.1.1`; all now match the crates they point at.
+
 ## [3.2.0] - 2026-12-22
 
 ### Security
@@ -902,7 +933,8 @@ what makes the rest verifiable.
   therefore did not compile. Added a feature-flag table and documented the per-target
   ABI probe and the `abi/<triple>.rs` snapshot required for cross-compilation.
 
-[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/mzet97/cyclonedds-rust/compare/v3.2.1...HEAD
+[3.2.1]: https://github.com/mzet97/cyclonedds-rust/compare/v3.2.0...v3.2.1
 [3.2.0]: https://github.com/mzet97/cyclonedds-rust/compare/v3.1.2...v3.2.0
 [3.0.0-alpha.3]: https://github.com/mzet97/cyclonedds-rust/compare/v3.0.0-alpha.2...v3.0.0-alpha.3
 [3.0.0-alpha.2]: https://github.com/mzet97/cyclonedds-rust/compare/v2.0.4...v3.0.0-alpha.2
