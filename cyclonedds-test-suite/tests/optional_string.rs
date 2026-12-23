@@ -115,3 +115,58 @@ fn optional_string_mid_field_and_empty_round_trip() {
         assert_eq!(sample.tail, expected.2);
     }
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct OptionalDdsStringMessage {
+    #[key]
+    id: i32,
+    note: Option<DdsString>,
+}
+
+/// Regression for issue #89: `Option<DdsString>` must take the same inline
+/// `char*` path as `Option<String>` (`OP_ADR | OP_FLAG_OPT | TYPE_STR`, no
+/// `EXT`; null pointer means absent). Written `Some(..)` must read back
+/// intact and `None` must read back as `None`.
+#[test]
+fn optional_dds_string_round_trips() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let subscriber = participant.create_subscriber().unwrap();
+    let topic = participant
+        .create_topic::<OptionalDdsStringMessage>(&unique_topic("optional_dds_string"))
+        .unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+    let reader = subscriber.create_reader(&topic).unwrap();
+
+    short_delay();
+
+    writer
+        .write(&OptionalDdsStringMessage {
+            id: 1,
+            note: Some(DdsString::new("hi").unwrap()),
+        })
+        .unwrap();
+    assert!(wait_for(Duration::from_secs(2), || !reader
+        .read()
+        .unwrap()
+        .is_empty()));
+    let taken = reader.take().unwrap();
+    assert!(!taken.is_empty());
+    assert_eq!(taken[0].id, 1);
+    let note = taken[0].note.as_ref().expect("note present");
+    assert!(!note.is_null());
+    assert_eq!(note.to_string_lossy(), "hi");
+
+    writer
+        .write(&OptionalDdsStringMessage { id: 2, note: None })
+        .unwrap();
+    assert!(wait_for(Duration::from_secs(2), || reader
+        .read()
+        .unwrap()
+        .iter()
+        .any(|s| s.id == 2)));
+    let taken = reader.take().unwrap();
+    let sample = taken.iter().find(|s| s.id == 2).expect("id=2 sample");
+    assert_eq!(sample.note, None);
+}

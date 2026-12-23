@@ -257,6 +257,50 @@ fn loan_drop_populated_optional_string_does_not_double_free() {
 
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct LoanOptDdsStringMsg {
+    id: i32,
+    note: Option<DdsString>,
+}
+
+/// Issue #89: the same abandoned-loan regression for `Option<DdsString>`,
+/// whose native field is an inline `DdsString` too: dropping a populated
+/// loan must free it exactly once, and a re-loaned sample must read back as
+/// zeroed (`None`).
+#[test]
+fn loan_drop_populated_optional_dds_string_does_not_double_free() {
+    let participant = DomainParticipant::new(0).unwrap();
+    let topic = participant
+        .create_topic::<LoanOptDdsStringMsg>(&unique_topic("loan_drop_opt_dds_string"))
+        .unwrap();
+    let publisher = participant.create_publisher().unwrap();
+    let writer = publisher.create_writer(&topic).unwrap();
+
+    {
+        let mut loan = writer.request_loan().unwrap();
+        unsafe {
+            // SAFETY: `request_loan` returns this writer's own native sample, and
+            // the derive gives `Option<DdsString>` an inline `DdsString` field, so
+            // assigning it here is writing into memory the loan owns.
+            let sample = loan.get_mut();
+            sample.id = 1;
+            sample.note = DdsString::new("dropped").unwrap();
+        }
+    }
+
+    let mut loan = writer.request_loan().unwrap();
+    unsafe {
+        // SAFETY: same loan as above; the re-loaned sample is the writer's, and the
+        // reads only inspect fields the pool zeroed when it handed it back.
+        let sample = loan.get_mut();
+        assert_eq!(sample.id, 0);
+        assert!(sample.note.is_null());
+        sample.id = 2;
+    }
+    WriteLoan::write(loan).unwrap();
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
 struct LoanOptIntMsg {
     id: i32,
     val: Option<i32>,
