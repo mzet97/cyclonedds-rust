@@ -302,3 +302,54 @@ editada. Ações pendentes no GitHub, fora do working tree: fechar
 | Alerta CodeQL `rust/access-invalid-pointer` em `cyclonedds/src/sample.rs:125` | aberto (criado 2026-11-23) | Decidir entre corrigir e dispensar com justificativa verificada no código atual. O deref é o de `Loan::iter_native()` (`&*(self.samples[i] as *const T::Native)`), precedido por um `filter` que descarta `samples[i].is_null()` e `!infos[i].valid_data`; falta verificar o que o alerta aponta como "ponteiro possivelmente inválido" (alinhamento para `T::Native`, validade da loan). O AGENTS.md exige verificar dismissals no código atual antes de confiar neles. |
 | Issue [#89](https://github.com/mzet97/cyclonedds-rust/issues/89) — `Option<DdsString>` ainda usa `OPT|EXT` | aberta | Espelhar o tratamento de `Option<String>`: emitir `OP_ADR \| OP_FLAG_OPT \| TYPE_STR` (sem `EXT`), campo nativo inline `DdsString` (null = `None`), `write_to_native` clonando o `DdsString` do usuário, `clone_out` com `is_null()` → `None`. Testes de round-trip `Some`/`None` falhando antes da correção. |
 | `postcard` 1.1.3 → 1.2.0 no PR #78 | pendente de decisão | Bump minor em dependência usada por `cyclonedds-proto`/WASM; conferir changelog e MSRV antes do merge. |
+
+## 7. Atualização de 2026-12-23 — triagem de PRs, issue #89 e release 3.2.1
+
+Sessão conduzida com `gh`, leitura do código em `main` e execução local em clone
+novo (`%LOCALAPPDATA%\tese-cyclonedds-rust`, Windows/MSVC, `rustc 1.100.1`,
+`cmake 4.4.3`). O clone histórico em `Z:\tese\third_party\cyclonedds-rust`
+(v3.0.0+15, 40 entradas modificadas) foi preservado e não foi usado.
+
+### 7.1 PRs do Dependabot
+
+| PR | Mudança | Desfecho |
+|---|---|---|
+| #105 | `github/codeql-action` init + analyze (SHA) | mesclado |
+| #106 | `tokio` 1.54.1 → 1.54.2 | mesclado |
+| #107 | `tracing` 0.1.44 → 0.1.45, `tracing-attributes` 0.1.31 → 0.1.32, `tracing-subscriber` 0.3.23 → 0.3.24 | mesclado |
+| #101 | `sigstore/cosign-installer` (SHA) | mesclado |
+| #103 | `ctrlc` 3.5.3 → 3.5.4 | mesclado |
+| #104 | `taiki-e/install-action` (SHA) | mesclado |
+
+**"Bench gate (cdr + conversions)" não é check obrigatório**
+(`branches/main/protection`) e é flaky: #106 e #107 passaram em 21/12 e falharam
+em 22/12 sem mudança de conteúdo, e o PR #108 falhou e depois passou. A falha
+típica é uma regressão aparente em `conversions/strings4/to_native_value`
+(+22,8% contra tolerância de 15%) numa comparação base × head de execução única
+no mesmo runner. Nenhum merge foi feito com check obrigatório vermelho.
+
+As falhas em checks obrigatórios vistas nesta sessão foram ambientais e passaram
+no re-run: `ddsi_udp_create_conn: failed to bind to ANY:36900` (#101) e
+`ReturnCode(-1)` em `cyclonedds/tests/integration_test.rs:2161` (#104).
+
+### 7.2 Issue #89 — o defeito não existe mais em `main`
+
+A issue continua aberta no GitHub, mas em `main @ 6d4b051` o derive já faz o que
+ela pede: `is_dds_string_type` reconhece `DdsString`/`cyclonedds::DdsString`,
+emite `OP_ADR | OP_FLAG_OPT | TYPE_STR` **sem** `EXT`, usa campo nativo inline
+`cyclonedds::DdsString`, escreve com `Some(v) => v.clone()` /
+`None => DdsString::null()` e lê com `is_null() → None`.
+
+Faltava cobertura de teste. Adicionados e verdes em `main`, sem alterar o derive:
+
+- `optional_dds_string_round_trips` — round-trip `Some`/`None`
+- `ops_optional_dds_string_matches_idlc` — ops sem `EXT` e offset inline
+- `loan_drop_populated_optional_dds_string_does_not_double_free` — loan abandonado
+
+O inventário de `unsafe` foi atualizado (`write_loan.rs` 14 → 16 operações,
+`undocumented` mantido em 14 com contratos `// SAFETY:`).
+
+### 7.3 Itens de §6
+
+- Alerta CodeQL `rust/access-invalid-pointer`: **continua aberto** (1 alerta).
+- Item sobre o PR #78: **obsoleto** — mesclado em 2026-12-05.
