@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 cyclonedds.workspace = true
-cyclonedds_sys = { package = "cyclonedds-rust-sys", path = "../cyclonedds-rust-sys", version = "1.1.1" }
+cyclonedds_sys = { package = "cyclonedds-rust-sys", path = "../cyclonedds-rust-sys", version = "1.2.3" }
 
 [build-dependencies]
 cyclonedds-build.workspace = true
