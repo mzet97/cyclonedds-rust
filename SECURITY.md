@@ -6,8 +6,8 @@ Only the latest release is supported with security fixes.
 
 | Version         | Supported |
 |-----------------|-----------|
-| 3.1.2           | Yes       |
-| < 3.1.2         | No        |
+| 3.1.3           | Yes       |
+| < 3.1.3         | No        |
 
 ## Reporting a vulnerability
 

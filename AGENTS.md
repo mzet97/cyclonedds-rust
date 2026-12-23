@@ -100,15 +100,18 @@ checkout moves path) fails `cyclonedds-rust-sys`'s build script with
 ## Safety policy (hard gate)
 
 [SAFETY.md](SAFETY.md) is enforced by `scripts/ci/check-unsafe-contracts.sh`:
-it counts lines containing `unsafe` per tracked `.rs` file and diffs
-against `scripts/ci/unsafe-inventory.txt`. Any drift fails CI. If a change
-genuinely needs new `unsafe`:
+per tracked `.rs` file it inventories the `unsafe` operations in code (comments
+do not count), the functions declared in `extern "C"` blocks and a digest of
+the unsafe lines, and compares all of it against
+`scripts/ci/unsafe-inventory.txt`. Any drift fails CI. If a change genuinely
+needs new `unsafe`:
 
 - keep it behind the smallest safe API boundary;
 - add a nearby `// SAFETY:` contract (pointer validity, lifetime,
   aliasing, alignment, initialization, ownership, unwind, thread-safety);
 - add a regression test that reaches the public safe API;
-- update `scripts/ci/unsafe-inventory.txt` in the same change;
+- run `scripts/ci/check-unsafe-contracts.sh --update` in the same change and
+  let the diff it produces be reviewed;
 - pure-Rust paths run under Miri (strict provenance + Tree Borrows);
   FFI/loans/callbacks/dynamic-XTypes paths run under AddressSanitizer.
 

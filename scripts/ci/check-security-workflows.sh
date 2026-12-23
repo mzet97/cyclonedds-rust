@@ -35,6 +35,7 @@ required=(
   'cargo deny check'
   'cargo-audit@0\.22\.2,cargo-deny@0\.20\.2'
   'check-unsafe-contracts.sh'
+  'check-unsafe-contracts\.sh --self-test'
   'miri-strict-provenance'
   'miri-tree-borrows'
   'miri-disable-isolation'

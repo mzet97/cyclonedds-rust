@@ -64,8 +64,8 @@ fn out_of_memory_has_no_retcode() {
 /// CycloneDDS 11.0.1 does not implement dynamic maps —
 /// `dds_dynamic_type.c:237` returns `DDS_RETCODE_UNSUPPORTED` for
 /// `DDS_DYNAMIC_MAP`. That is a permanent condition, but it used to arrive as
-/// `DdsError::OutOfMemory`, for which `is_transient()` answers `true`: a caller
-/// retrying transient failures would retry this one forever.
+/// `DdsError::OutOfMemory`, which `is_transient()` took for transient until
+/// 3.1.3: a caller retrying transient failures would retry this one forever.
 #[test]
 fn unsupported_dynamic_map_is_not_reported_as_transient() {
     let participant = DomainParticipant::new(0).unwrap();

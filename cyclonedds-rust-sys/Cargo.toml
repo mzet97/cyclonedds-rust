@@ -1,6 +1,6 @@
 [package]
 name = "cyclonedds-rust-sys"
-version = "1.2.2"
+version = "1.2.3"
 rust-version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -21,6 +21,10 @@ all-features = true
 [build-dependencies]
 cyclonedds-src = { workspace = true }
 bindgen = { version = "0.72", optional = true }
+
+# `tests/build_script.rs` compiles `build.rs` as a module to run its unit tests.
+[dev-dependencies]
+cyclonedds-src = { workspace = true }
 
 [features]
 default = []

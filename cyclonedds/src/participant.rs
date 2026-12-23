@@ -5,6 +5,7 @@ use crate::{
         BUILTIN_TOPIC_DCPSSUBSCRIPTION, BUILTIN_TOPIC_DCPSTOPIC,
     },
     entity::{DdsEntity, OwnedEntity, OwnedHandle},
+    error::retry_while,
     listener::Listener,
     xtypes::{FindScope, SertypeHandle, TopicDescriptor, TypeInfo},
     DataReader, DdsError, DdsResult, DynamicType, DynamicTypeBuilder, History, Publisher, Qos,
@@ -58,23 +59,22 @@ impl DomainParticipant {
         Self::with_qos_and_listener(domain_id, None, None)
     }
 
-    /// Create a new participant with retry on transient errors.
+    /// Create a new participant, retrying while the failure may clear.
     ///
-    /// Retries up to `max_retries` times with exponential backoff
-    /// starting at `base_delay_ms`.
+    /// Retries up to `max_retries` times; the wait starts at `base_delay_ms`
+    /// and doubles up to a second. [`DdsError::is_transient`] says what is
+    /// worth retrying, and the generic error is added to it here: `ddsi_init`
+    /// reports every failure to get the unicast sockets of the domain -- the
+    /// ports are taken, the interface is not up yet -- as
+    /// `ReturnCode(DDS_RETCODE_ERROR)`, and that clears when the other process
+    /// exits or the network comes up.
     pub fn new_with_retry(domain_id: u32, max_retries: u32, base_delay_ms: u64) -> DdsResult<Self> {
-        let mut delay = std::time::Duration::from_millis(base_delay_ms);
-        for attempt in 0..=max_retries {
-            match Self::new(domain_id) {
-                Ok(p) => return Ok(p),
-                Err(e) if attempt < max_retries && e.is_transient() => {
-                    std::thread::sleep(delay);
-                    delay *= 2;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(DdsError::Timeout)
+        retry_while(
+            max_retries,
+            std::time::Duration::from_millis(base_delay_ms),
+            |err| err.is_transient() || matches!(err, DdsError::ReturnCode(DDS_RETCODE_ERROR)),
+            || Self::new(domain_id),
+        )
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(qos)))]
@@ -389,8 +389,10 @@ impl DomainParticipant {
             }
 
             // Extract DynamicValue from the native buffer
+            // A sample `dds_take` hands out has the descriptor's size.
             let value = crate::type_discovery::read_value_from_native_public(
                 samples[i] as *mut u8,
+                descriptor.size() as usize,
                 &schema,
                 descriptor.ops(),
                 0,

@@ -241,6 +241,11 @@ pub unsafe trait DdsType: Sized + Send + 'static {
     type Native: Sized;
 
     fn type_name() -> &'static str;
+    /// The serialization instructions: one `ADR` per member, as [`adr`],
+    /// [`adr_key`] and [`adr_bst`] build them.
+    ///
+    /// They need not end in [`OP_RTS`]; the crate appends it. An array that
+    /// already ends in it is left as is.
     fn ops() -> Vec<u32>;
     /// Size CycloneDDS allocates for one sample of this type.
     ///
@@ -407,6 +412,67 @@ pub fn rebase_ops(mut ops: Vec<u32>, base_offset: u32) -> Vec<u32> {
     ops
 }
 
+/// Appends [`OP_RTS`] to `ops` unless its instructions already end in it.
+///
+/// The last word does not tell: `OP_RTS` is 0, and so is the offset of a
+/// member at offset 0. `[ADR|4BY, 0]` -- a single `i32` member, no terminator
+/// -- ends in 0 as well and used to pass for a terminated array. CycloneDDS
+/// reads the instructions up to `OP_RTS` and ignores the count in the
+/// descriptor, so it walked past the end of the array: a hang, an `abort()`,
+/// or whatever the heap held after it.
+///
+/// The walk covers the instructions a hand-written [`DdsType`] is made of --
+/// `ADR` members and [`OP_DLC`] -- with the sizes CycloneDDS gives them. An
+/// array with anything else (unions, arrays, extensible types, key and
+/// member-id tables) is generated, and generated arrays end in `OP_RTS`;
+/// for those the last word still decides.
+pub(crate) fn ensure_terminated(ops: &mut Vec<u32>) {
+    let terminated = match rts_at_boundary(ops) {
+        Some(found) => found,
+        None => ops.last() == Some(&OP_RTS),
+    };
+    if !terminated {
+        ops.push(OP_RTS);
+    }
+}
+
+/// `Some(true)`: an [`OP_RTS`] sits at an instruction boundary in `ops`.
+/// `Some(false)`: the instructions reach the end of `ops` without one.
+/// `None`: `ops` holds an instruction this walk does not size.
+fn rts_at_boundary(ops: &[u32]) -> Option<bool> {
+    let mut i = 0;
+    while i < ops.len() {
+        match ops[i] & DDS_OP_MASK {
+            OP_RTS => return Some(true),
+            OP_DLC => i += 1,
+            OP_ADR => i += adr_words(ops[i])?,
+            _ => return None,
+        }
+    }
+    Some(false)
+}
+
+/// Words an `ADR` instruction takes: the opcode, the member offset and, for
+/// an enum, a bounded string or a bounded sequence, one more word -- the same
+/// sizes as `dds_stream_get_ops_info1` and `dds_stream_get_ops_info_seq` in
+/// CycloneDDS. `None` for the kinds that carry a jump table.
+fn adr_words(op: u32) -> Option<usize> {
+    let kind = op & DDS_OP_TYPE_MASK;
+    // A sequence's element type is encoded one byte below the type; lift it
+    // to compare against the `TYPE_*` constants. Only a bounded sequence
+    // carries its bound as a third word.
+    let (element, bounded) = match kind {
+        TYPE_BSQ => ((op & DDS_OP_SUBTYPE_MASK) << 8, 1),
+        TYPE_SEQ => ((op & DDS_OP_SUBTYPE_MASK) << 8, 0),
+        _ => (kind, 0),
+    };
+    match element {
+        TYPE_1BY | TYPE_2BY | TYPE_4BY | TYPE_8BY | TYPE_BLN | TYPE_STR => Some(2 + bounded),
+        TYPE_BST | TYPE_ENU => Some(3 + bounded),
+        _ => None,
+    }
+}
+
 impl<T: DdsType> Topic<T> {
     /// Create a topic on `participant`.
     ///
@@ -474,9 +540,7 @@ impl<T: DdsType> Topic<T> {
             //   [ADR..., ADR..., ..., OP_RTS, KOF|1, adr_idx, KOF|1, adr_idx, ...]
             // No OP_DLC for flat types. KOF entries go AFTER OP_RTS.
             let mut ops = T::ops();
-            if ops.last().copied() != Some(OP_RTS) {
-                ops.push(OP_RTS);
-            }
+            ensure_terminated(&mut ops);
 
             let key_defs = T::keys();
             // A key name with an interior NUL is bad input, not a bug: report
@@ -581,5 +645,248 @@ impl<T> DdsEntity for Topic<T> {
 impl<T> OwnedHandle for Topic<T> {
     fn owned(&self) -> &Arc<OwnedEntity> {
         &self.inner
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ADR_I32: u32 = OP_ADR | TYPE_4BY | OP_FLAG_SGN;
+
+    #[test]
+    fn appends_rts_after_a_single_member_at_offset_zero() {
+        let mut ops = adr(TYPE_4BY | OP_FLAG_SGN, 0);
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, OP_RTS]);
+    }
+
+    #[test]
+    fn appends_rts_after_a_keyed_single_member_at_offset_zero() {
+        let mut ops = adr_key(TYPE_4BY | OP_FLAG_SGN, 0);
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32 | OP_FLAG_KEY, 0, OP_RTS]);
+    }
+
+    #[test]
+    fn appends_rts_after_a_sequence_at_offset_zero() {
+        let mut ops = vec![OP_ADR | TYPE_SEQ | SUBTYPE_4BY, 0];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![OP_ADR | TYPE_SEQ | SUBTYPE_4BY, 0, OP_RTS]);
+    }
+
+    #[test]
+    fn appends_rts_after_a_bounded_sequence() {
+        let mut ops = vec![OP_ADR | TYPE_BSQ | SUBTYPE_4BY, 0, 4];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![OP_ADR | TYPE_BSQ | SUBTYPE_4BY, 0, 4, OP_RTS]);
+    }
+
+    #[test]
+    fn appends_rts_after_a_bounded_string() {
+        let mut ops = adr_bst(0, 256);
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![OP_ADR | TYPE_BST, 0, 256, OP_RTS]);
+    }
+
+    #[test]
+    fn walks_past_the_members_before_deciding() {
+        let mut ops = vec![ADR_I32, 0, OP_ADR | TYPE_STR, 8];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, OP_ADR | TYPE_STR, 8, OP_RTS]);
+    }
+
+    #[test]
+    fn leaves_a_terminated_array_alone() {
+        let mut ops = vec![ADR_I32, 0, OP_RTS];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, OP_RTS]);
+
+        let mut ops = vec![ADR_I32, 0, OP_ADR | TYPE_STR, 8, OP_RTS];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, OP_ADR | TYPE_STR, 8, OP_RTS]);
+    }
+
+    #[test]
+    fn a_zero_offset_before_more_members_is_not_the_terminator() {
+        // The second member sits at offset 0 of the walk too, in a sense:
+        // what matters is that the walk reads it as a member, not as `OP_RTS`.
+        let mut ops = adr(TYPE_4BY | OP_FLAG_SGN, 0);
+        ops.extend(adr(TYPE_4BY | OP_FLAG_SGN, 4));
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, ADR_I32, 4, OP_RTS]);
+    }
+
+    #[test]
+    fn an_array_the_walk_cannot_size_falls_back_to_the_last_word() {
+        const PLC: u32 = dds_stream_opcode_DDS_OP_PLC;
+        let mut ops = vec![PLC, 1, OP_ADR | TYPE_UNI, 0, 0];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops.len(), 5, "ends in 0: taken for terminated, as before");
+
+        let mut ops = vec![PLC, 1, OP_ADR | TYPE_UNI, 0, 8];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops.last(), Some(&OP_RTS), "gets a terminator, as before");
+    }
+
+    #[test]
+    fn an_empty_array_gets_a_terminator() {
+        let mut ops = Vec::new();
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![OP_RTS]);
+    }
+
+    const SEQ_I32: u32 = OP_ADR | TYPE_SEQ | SUBTYPE_4BY | OP_FLAG_SGN;
+
+    #[test]
+    fn leaves_a_terminated_sequence_alone() {
+        // An unbounded sequence has no bound word: the terminator sits two
+        // words after its opcode. Sizing it like a bounded one stepped over
+        // the terminator, and the second one that got appended made
+        // CycloneDDS abort in `dds_create_topic`.
+        let mut ops = vec![SEQ_I32, 0, OP_RTS];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![SEQ_I32, 0, OP_RTS]);
+
+        let mut ops = vec![ADR_I32, 0, SEQ_I32, 8, OP_RTS];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![ADR_I32, 0, SEQ_I32, 8, OP_RTS]);
+    }
+
+    #[test]
+    fn leaves_a_terminated_bounded_sequence_alone() {
+        let bsq = OP_ADR | TYPE_BSQ | SUBTYPE_4BY;
+        let mut ops = vec![bsq, 0, 4, OP_RTS];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![bsq, 0, 4, OP_RTS]);
+    }
+
+    #[test]
+    fn appends_rts_after_a_sequence_that_precedes_another_member() {
+        let mut ops = vec![SEQ_I32, 0, ADR_I32, 16];
+        ensure_terminated(&mut ops);
+        assert_eq!(ops, vec![SEQ_I32, 0, ADR_I32, 16, OP_RTS]);
+    }
+
+    #[test]
+    fn the_shapes_with_a_jump_table_stay_outside_the_walk() {
+        for typecode in [
+            TYPE_ARR | SUBTYPE_4BY,
+            TYPE_EXT,
+            TYPE_UNI | SUBTYPE_4BY,
+            TYPE_SEQ | SUBTYPE_STU,
+            TYPE_SEQ | SUBTYPE_SEQ,
+            TYPE_BSQ | SUBTYPE_STU,
+        ] {
+            assert_eq!(adr_words(OP_ADR | typecode), None, "{typecode:#x}");
+        }
+    }
+
+    /// Words as CycloneDDS counts them. `ops` has to be terminated: the walk
+    /// in C has no bound of its own.
+    fn counted_by_cyclonedds(ops: &[u32]) -> usize {
+        let keys: [dds_key_descriptor; 0] = [];
+        // SAFETY: every instruction in `ops` is well-formed and the array
+        // ends in `OP_RTS`, so the walk stops at the terminator. `keys` is a
+        // valid pointer, left unread because the key count is zero.
+        unsafe { dds_stream_countops(ops.as_ptr(), 0, keys.as_ptr()) as usize }
+    }
+
+    /// One member of each kind the derive emits, as the words it pushes.
+    /// Offsets are non-zero on purpose: a zero would pass for `OP_RTS`.
+    fn derived_members() -> Vec<(&'static str, Vec<u32>)> {
+        const ENU: u32 = 2 << OP_FLAG_SZ_SHIFT;
+        vec![
+            ("u8", adr(TYPE_1BY, 8)),
+            ("i8", adr(TYPE_1BY | OP_FLAG_SGN, 8)),
+            ("i16", adr(TYPE_2BY | OP_FLAG_SGN, 8)),
+            ("i32", adr(TYPE_4BY | OP_FLAG_SGN, 8)),
+            ("i64", adr(TYPE_8BY | OP_FLAG_SGN, 8)),
+            ("f32", adr(TYPE_4BY | OP_FLAG_FP, 8)),
+            ("f64", adr(TYPE_8BY | OP_FLAG_FP, 8)),
+            ("bool", adr(TYPE_BLN, 8)),
+            ("String", adr(TYPE_STR, 8)),
+            ("keyed String", adr_key(TYPE_STR, 8)),
+            ("bounded string", adr_bst(8, 256)),
+            ("enum", vec![OP_ADR | TYPE_ENU | ENU, 8, 255]),
+            (
+                "Option<enum>",
+                vec![OP_ADR | OP_FLAG_OPT | OP_FLAG_EXT | TYPE_ENU | ENU, 8, 255],
+            ),
+            ("Option<String>", vec![OP_ADR | OP_FLAG_OPT | TYPE_STR, 8]),
+            (
+                "Option<i32>",
+                vec![
+                    OP_ADR | OP_FLAG_OPT | OP_FLAG_EXT | TYPE_4BY | OP_FLAG_SGN,
+                    8,
+                ],
+            ),
+            (
+                "Vec<i8>",
+                vec![OP_ADR | TYPE_SEQ | SUBTYPE_1BY | OP_FLAG_SGN, 8],
+            ),
+            ("Vec<i32>", vec![SEQ_I32, 8]),
+            (
+                "Vec<f64>",
+                vec![OP_ADR | TYPE_SEQ | SUBTYPE_8BY | OP_FLAG_FP, 8],
+            ),
+            ("Vec<bool>", vec![OP_ADR | TYPE_SEQ | SUBTYPE_BLN, 8]),
+            ("Vec<String>", vec![OP_ADR | TYPE_SEQ | SUBTYPE_STR, 8]),
+            (
+                "Vec<enum>",
+                vec![OP_ADR | TYPE_SEQ | SUBTYPE_ENU | ENU, 8, 255],
+            ),
+            (
+                "bounded Vec<u32>",
+                vec![OP_ADR | TYPE_BSQ | SUBTYPE_4BY, 8, 4],
+            ),
+            (
+                "keyed bounded Vec<u32>",
+                vec![OP_ADR | OP_FLAG_KEY | TYPE_BSQ | SUBTYPE_4BY, 8, 4],
+            ),
+            (
+                "bounded Vec<String>",
+                vec![OP_ADR | TYPE_BSQ | SUBTYPE_STR, 8, 16],
+            ),
+            (
+                "bounded Vec<enum>",
+                vec![OP_ADR | TYPE_BSQ | SUBTYPE_ENU | ENU, 8, 8, 255],
+            ),
+        ]
+    }
+
+    #[test]
+    fn sizes_every_member_the_derive_emits_as_cyclonedds_does() {
+        for (name, members) in derived_members() {
+            let mut terminated = members.clone();
+            terminated.push(OP_RTS);
+            assert_eq!(rts_at_boundary(&terminated), Some(true), "{name}");
+            assert_eq!(
+                counted_by_cyclonedds(&terminated),
+                terminated.len(),
+                "{name}"
+            );
+
+            // Without the terminator the same words get exactly it back.
+            let mut ops = members;
+            ensure_terminated(&mut ops);
+            assert_eq!(ops, terminated, "{name}");
+            assert_eq!(counted_by_cyclonedds(&ops), ops.len(), "{name}");
+        }
+    }
+
+    #[test]
+    fn sizes_a_record_of_every_member_as_cyclonedds_does() {
+        let mut members = Vec::new();
+        for (_, words) in derived_members() {
+            members.extend(words);
+        }
+        let mut terminated = members.clone();
+        terminated.push(OP_RTS);
+        assert_eq!(rts_at_boundary(&terminated), Some(true));
+        assert_eq!(counted_by_cyclonedds(&terminated), terminated.len());
+
+        ensure_terminated(&mut members);
+        assert_eq!(members, terminated);
     }
 }

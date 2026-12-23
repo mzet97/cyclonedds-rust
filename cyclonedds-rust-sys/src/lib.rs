@@ -151,6 +151,79 @@ const _: () = {
         "ABI mismatch: size_of dds_subscription_matched_status_t"
     );
 
+    // The three built-in topic samples. cyclonedds mirrors them by hand in
+    // src/builtin.rs and checks the mirrors against these types; these check
+    // the types against the headers the library was built from.
+    assert!(
+        core::mem::size_of::<dds_builtintopic_participant_t>()
+            == PROBE_BUILTINTOPIC_PARTICIPANT_SIZE,
+        "ABI mismatch: size_of dds_builtintopic_participant_t"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_participant_t, key)
+            == PROBE_OFF_BUILTIN_PARTICIPANT_KEY,
+        "ABI mismatch: offset dds_builtintopic_participant_t.key"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_participant_t, qos)
+            == PROBE_OFF_BUILTIN_PARTICIPANT_QOS,
+        "ABI mismatch: offset dds_builtintopic_participant_t.qos"
+    );
+    assert!(
+        core::mem::size_of::<dds_builtintopic_topic_t>() == PROBE_BUILTINTOPIC_TOPIC_SIZE,
+        "ABI mismatch: size_of dds_builtintopic_topic_t"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_topic_t, key) == PROBE_OFF_BUILTIN_TOPIC_KEY,
+        "ABI mismatch: offset dds_builtintopic_topic_t.key"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_topic_t, topic_name)
+            == PROBE_OFF_BUILTIN_TOPIC_TOPIC_NAME,
+        "ABI mismatch: offset dds_builtintopic_topic_t.topic_name"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_topic_t, type_name)
+            == PROBE_OFF_BUILTIN_TOPIC_TYPE_NAME,
+        "ABI mismatch: offset dds_builtintopic_topic_t.type_name"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_topic_t, qos) == PROBE_OFF_BUILTIN_TOPIC_QOS,
+        "ABI mismatch: offset dds_builtintopic_topic_t.qos"
+    );
+    assert!(
+        core::mem::size_of::<dds_builtintopic_endpoint_t>() == PROBE_BUILTINTOPIC_ENDPOINT_SIZE,
+        "ABI mismatch: size_of dds_builtintopic_endpoint_t"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, key) == PROBE_OFF_BUILTIN_ENDPOINT_KEY,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.key"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, participant_key)
+            == PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_KEY,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.participant_key"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, participant_instance_handle)
+            == PROBE_OFF_BUILTIN_ENDPOINT_PARTICIPANT_INSTANCE_HANDLE,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.participant_instance_handle"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, topic_name)
+            == PROBE_OFF_BUILTIN_ENDPOINT_TOPIC_NAME,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.topic_name"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, type_name)
+            == PROBE_OFF_BUILTIN_ENDPOINT_TYPE_NAME,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.type_name"
+    );
+    assert!(
+        core::mem::offset_of!(dds_builtintopic_endpoint_t, qos) == PROBE_OFF_BUILTIN_ENDPOINT_QOS,
+        "ABI mismatch: offset dds_builtintopic_endpoint_t.qos"
+    );
+
     // `SerdataHeader` and `SerdataOps` below are hand-written: `ddsi_serdata.h`
     // is an internal ddsi header and bindgen is not pointed at it, so nothing
     // but these assertions ties them to the C. They are also the structs the

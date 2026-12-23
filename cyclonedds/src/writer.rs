@@ -1,6 +1,6 @@
 use crate::{
     entity::{DdsEntity, OwnedEntity, OwnedHandle},
-    error::{check, check_entity},
+    error::{check, check_entity, retry_while},
     serialization::CdrSerializer,
     write_arena::WriteArena,
     xtypes::MatchedEndpoint,
@@ -131,10 +131,12 @@ impl<T: DdsType> DataWriter<T> {
         self.with_native_ptr(data, |ptr| unsafe { check(dds_write(self.entity(), ptr)) })
     }
 
-    /// Write a sample with retry on transient errors.
+    /// Write a sample, retrying while the failure is transient.
     ///
-    /// Retries up to `max_retries` times with exponential backoff
-    /// starting at `base_delay_ms`.
+    /// A blocking write that times out or runs out of resources is tried
+    /// again, at most `max_retries` times; the wait starts at `base_delay_ms`
+    /// and doubles up to a second. Any other error -- a bad parameter, a
+    /// deleted writer, a sample that does not serialize -- returns at once.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, data)))]
     pub fn write_with_retry(
         &self,
@@ -142,18 +144,12 @@ impl<T: DdsType> DataWriter<T> {
         max_retries: u32,
         base_delay_ms: u64,
     ) -> DdsResult<()> {
-        let mut delay = std::time::Duration::from_millis(base_delay_ms);
-        for attempt in 0..=max_retries {
-            match self.write(data) {
-                Ok(()) => return Ok(()),
-                Err(e) if attempt < max_retries && e.is_transient() => {
-                    std::thread::sleep(delay);
-                    delay *= 2;
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        Err(crate::DdsError::Timeout)
+        retry_while(
+            max_retries,
+            std::time::Duration::from_millis(base_delay_ms),
+            |err| err.is_transient(),
+            || self.write(data),
+        )
     }
 
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, data)))]
@@ -515,8 +511,12 @@ impl<T: DdsType> WriteLoan<T> {
     /// Consume the loan and publish the sample.
     ///
     /// On success the loan is transferred to DDS (no copy needed) — DDS now
-    /// owns the buffer and any heap-allocated fields it holds.
-    /// On failure the loan is still consumed and the data is discarded.
+    /// owns the buffer and any heap-allocated fields it holds. On failure the
+    /// loan is consumed just the same: `dds_write_impl` takes the loan out of
+    /// the writer's pool before it tries anything and releases it on every
+    /// error path, so the drop that follows must not return it again. (The one
+    /// path that leaves the loan alone, a writer handle that is not one, is out
+    /// of reach: this value keeps the writer alive.)
     pub fn write(mut loan: Self) -> DdsResult<()> {
         loan.written = true;
         unsafe {
