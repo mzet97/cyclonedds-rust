@@ -502,3 +502,28 @@ fn ops_optional_string_matches_idlc() {
     ];
     assert_eq!(OptStr::ops(), expected);
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, DdsTypeDerive)]
+struct OptDdsStr {
+    h: i32,
+    s: Option<DdsString>,
+}
+
+/// Issue #89: `Option<DdsString>` is the same wire member as `Option<String>`
+/// — an optional unbounded string stored inline as a `char*`, null means
+/// absent — so it must emit `ADR|OPT|STR` *without* `EXT`, exactly like
+/// `OptStr` above. IDL has no separate spelling for `DdsString`, so `OptStr`
+/// in `tests/idl/ops_reference.idl` is the idlc reference for both.
+#[test]
+fn ops_optional_dds_string_matches_idlc() {
+    type N = <OptDdsStr as DdsType>::Native;
+    let expected = vec![
+        ADR_I32,
+        std::mem::offset_of!(N, h) as u32,
+        OP_ADR | OP_FLAG_OPT | TYPE_STR,
+        std::mem::offset_of!(N, s) as u32,
+        OP_RTS,
+    ];
+    assert_eq!(OptDdsStr::ops(), expected);
+}

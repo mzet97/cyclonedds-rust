@@ -31,7 +31,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cyclonedds = "3.0.0-alpha.3"
+cyclonedds = "3.2.1"
 ```
 
 ### Define a Topic Type
@@ -369,7 +369,7 @@ When the `no_std` feature is enabled, `cyclonedds` exports only pure-Rust DDS ty
 
 ```toml
 [dependencies]
-cyclonedds = { version = "3.0.0-alpha.3", default-features = false, features = ["no_std"] }
+cyclonedds = { version = "3.2.1", default-features = false, features = ["no_std"] }
 ```
 
 ```rust
