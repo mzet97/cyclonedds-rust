@@ -193,3 +193,17 @@ let bytes = CdrSerializer::serialize(&sample, CdrEncoding::Xcdr1)?;
 | `TYPE_1BY` .. `TYPE_8BY` | Primitive size classes |
 | `TYPE_STR` / `SEQ` / `BSQ` / `ARR` / `ENU` / `UNI` / `EXT` | String, sequence, bounded sequence, array, enum, union, extended |
 | `SUBTYPE_STR` / `SEQ` / `BST` / `STU` / `ENU` | Sub-type variants |
+
+## Optional Strings
+
+`Option<String>` and `Option<DdsString>` are optional unbounded strings: `idlc`
+emits `OP_ADR | OP_FLAG_OPT | TYPE_STR` **without** `OP_FLAG_EXT`, because the
+member is an inline `char*` and a null pointer means "absent". The derive
+generates the same native layout for both spellings — an inline
+`cyclonedds::DdsString` field, `DdsString::null()` for `None` — so an
+`Option<DdsString>` round-trips exactly like an `Option<String>`, and reads it
+back with `Clone` instead of the lossy UTF-8 conversion the `String` case goes
+through.
+
+Optional members of any other type keep the `OP_FLAG_OPT | OP_FLAG_EXT` path
+with a `*mut c_void` native field.

@@ -8,7 +8,7 @@ as an input, not as truth: re-verify every claim against the code at HEAD.
 ## What this project is
 
 Safe, idiomatic Rust bindings for Eclipse CycloneDDS (OMG DDS pub/sub
-middleware for distributed systems). Workspace version `3.0.0`, edition
+middleware for distributed systems). Workspace version `3.2.1`, edition
 2021, MSRV Rust 1.85. Repository: `github.com/mzet97/cyclonedds-rust`.
 
 The core risk surface is the FFI boundary: a safe API (`cyclonedds`) over
@@ -28,7 +28,9 @@ them arrive as remote input (a peer with a different IDL revision).
 | `cyclonedds-build` | `build.rs` helper: IDL → Rust codegen (`compile_idl`) | yes |
 | `cyclonedds-idlc` / `cargo-cyclonedds` | CLIs wrapping `cyclonedds-build` | yes |
 | `cyclonedds-cli` | Diagnostics CLI (`ls`, `ps`, `subscribe`, `publish`, `monitor`, `health`, `topology`, …) | yes |
-| `cyclonedds-wasm`, `dds-wasm-*`, `dds-battleship` | Experimental WASM/WebSocket transport and demo apps | internal |
+| `cyclonedds-proto` | Portable bridge-protocol contracts (proto v0) shared by native, gateway, WASI and engine backends; no native DDS dependency | yes |
+| `cyclonedds-wasm` | Experimental WASM/WebSocket transport | yes |
+| `dds-wasm-*`, `dds-battleship` | WASM bridge, consumer, guest and demo apps | internal |
 | `cyclonedds-test-suite` | Integration tests (one file per concern in `tests/`) | no |
 | `cyclonedds-bench`, `dds-demo-test` | Criterion benches, manual demos | no |
 | `fuzz/` | Separate `cargo-fuzz` workspace, **not** a workspace member | no |
