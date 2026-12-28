@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-28
+
+### Added
+
+- **RHC `Deadline` lifecycle & RxO regression tests** (`cyclonedds-test-suite/tests/rhc_deadline_lifecycle.rs`):
+  pins clean tombstone draining (`dispose` + `unregister_instance` + `take_loan`) under
+  `Deadline = Infinite` on high-cardinality keyed topics and verifies the DDS RxO
+  rolling-upgrade contract (`Offered <= Requested`) when relaxing `Deadline` to infinite.
+- **QoS reference documentation (`docs/qos-reference.md`):** documents the Eclipse
+  CycloneDDS 11.0.1 `dds_rhc_default.c:546` RHC instance-retention behavior under expired
+  finite `Deadline` and the recommended rolling-upgrade order (readers before writers).
+
+### Changed
+
+- **Workspace version `3.2.2`.** `cyclonedds`, `cyclonedds-derive`, `cyclonedds-build`,
+  `cyclonedds-idlc`, `cyclonedds-cli`, and `cargo-cyclonedds` bumped to `3.2.2`
+  (`cyclonedds-src` remains `1.0.3`, `cyclonedds-rust-sys` remains `1.2.3`).
+
+
 ## [3.2.1] - 2026-12-23
 
 ### Added

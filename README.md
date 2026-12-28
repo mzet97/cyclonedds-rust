@@ -31,7 +31,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-cyclonedds = "3.2.1"
+cyclonedds = "3.2.2"
 ```
 
 ### Define a Topic Type
