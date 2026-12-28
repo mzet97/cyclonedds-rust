@@ -101,3 +101,23 @@ use cyclonedds::{QosProvider, QosKind};
 let provider = QosProvider::new("file://qos_profiles.xml")?;
 let qos = provider.get_qos(QosKind::Writer, "MyProfile")?;
 ```
+
+## Deadline QoS, RHC Instance Retention, and RxO Rolling Upgrades
+
+In Eclipse CycloneDDS 11.0.1 (`dds_rhc_default.c:546`), if a keyed topic configures a
+finite periodic `Deadline` and the deadline expires *before* the writer calls
+`unregister_instance`, the Reader History Cache (RHC) marks the writer registration
+inactive (`wr_iid_islive = 0`) and may retain the empty instance shell (~537 B/key in
+10k-key benchmarks) even after `take()` and `unregister_instance`.
+
+**Recommended patterns for high-cardinality / immutable keyed topics:**
+
+1. **Omit finite `Deadline` (`Deadline = Infinite`, the default)** on write-once or
+   high-cardinality keyed topics (e.g., per-task output streams), and rely on
+   `Liveliness` or application-level timeouts instead.
+2. **Or `unregister_instance` before the deadline expires** when finite `Deadline` is
+   genuinely needed for periodic telemetry.
+3. **RxO rolling-upgrade order:** DDS Request-vs-Offered (RxO) requires
+   `Offered Deadline <= Requested Deadline`. When relaxing a topic's `Deadline` from
+   finite to `Infinite`, **upgrade readers before writers** so existing readers do not
+   reject samples from upgraded writers.
