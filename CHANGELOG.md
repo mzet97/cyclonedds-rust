@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`FromStr` implementation for `DdsString`** (`cyclonedds/src/string.rs`), satisfying
+  Rust 1.101 `clippy::try_from_instead_of_from_str` while retaining `TryFrom<&str>` for
+  SemVer compatibility.
 - **RHC `Deadline` lifecycle & RxO regression tests** (`cyclonedds-test-suite/tests/rhc_deadline_lifecycle.rs`):
   pins clean tombstone draining (`dispose` + `unregister_instance` + `take_loan`) under
   `Deadline = Infinite` on high-cardinality keyed topics and verifies the DDS RxO

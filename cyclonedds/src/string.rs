@@ -127,6 +127,14 @@ impl PartialEq for DdsString {
 
 impl Eq for DdsString {}
 
+impl core::str::FromStr for DdsString {
+    type Err = DdsError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
 impl TryFrom<&str> for DdsString {
     type Error = DdsError;
 
