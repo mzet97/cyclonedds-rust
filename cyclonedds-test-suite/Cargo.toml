@@ -30,3 +30,10 @@ serde = { version = "1", features = ["derive"] }
 security = ["cyclonedds/security", "cyclonedds_sys/security"]
 # The serde feature had no coverage at all until serde_sample_roundtrip.rs.
 serde = ["cyclonedds/serde"]
+# `interop.rs` builds its example binaries with a nested `cargo build`, which
+# does not inherit the feature set of the outer run. A child linked against
+# the shared libddsc only starts because the outer `cargo test` puts its own
+# native search paths on the library path of the children; when the outer run
+# is static there is no libddsc.so there and the child fails to start. Static
+# children carry their own library.
+interop-static = ["cyclonedds_sys/static"]
