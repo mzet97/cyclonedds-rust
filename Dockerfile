@@ -41,35 +41,36 @@ RUN cargo build --release --bin cyclonedds-cli -p cyclonedds-cli
 
 # Stage 2: Minimal runtime image
 #
-# Distroless, not debian-slim. `.trivyignore` records why: v2.0.1 and v2.0.2 both
-# tried to chase CVEs one at a time in the base image's Perl and gzip packages,
-# and four different ones appeared and disappeared in that same group of packages
-# over two days. None of them is reachable — the published artifact is a single
-# Rust binary that never invokes Perl or gzip — so the durable fix the file
-# proposes is to stop shipping them at all. This is that fix.
+# `debian:bookworm-slim`, not distroless. The distroless base was chosen to stop
+# shipping Perl, gzip and bsdutils, and that reasoning still holds -- but it lags
+# Debian's security updates, and two HIGH CVEs with a fix available
+# (CVE-2026-136270 in libc6, CVE-2026-84782 in libssl3) stayed unpatched in
+# `gcr.io/distroless/cc-debian12:nonroot` across six consecutive releases,
+# failing the Trivy gate every time. Nothing in this repo can patch a base image
+# that has not shipped the fix, so the runtime image goes back to a base that can
+# be upgraded.
 #
-# `cc-debian12` carries glibc, libgcc and libstdc++ (a Rust gnu-target binary
-# needs libgcc_s) plus ca-certificates, and nothing else: no shell, no package
-# manager, no Perl, no gzip, no bsdutils. `libssl3` is gone with them —
-# cyclonedds-cli has no OpenSSL dependency unless the `security` feature is
-# enabled, which the released binary does not enable.
+# Still minimal on purpose: no Perl, no gzip, no bsdutils -- the packages that
+# made the earlier debian-slim image a CVE treadmill are not installed.
+# `apt-get upgrade` runs at build time and picks up the security updates the
+# distroless base was missing; `apt-get install` adds only what a Rust gnu-target
+# binary needs at run time (libgcc-s1, libstdc++6) plus ca-certificates.
 #
-# Two consequences of having no shell:
-#   * HEALTHCHECK must be exec form; there is no `sh -c` to run `|| exit 1`.
-#     A non-zero exit from the command is already an unhealthy result.
-#   * tini is gone. The CLI installs its own SIGINT/SIGTERM handler (`ctrlc`)
-#     and is a single process with no children to reap; use `docker run --init`
-#     if a reaper is wanted anyway.
-#
-# NOT BUILT LOCALLY: written without Docker available. The release workflow
-# builds and Trivy-scans this image before publishing, so a mistake here fails
-# the release rather than shipping — but verify with a real build before tagging.
-FROM gcr.io/distroless/cc-debian12:nonroot
+# HEALTHCHECK stays in exec form: it works with or without a shell.
+FROM debian:bookworm-slim
+
+ARG DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get upgrade -y --with-new-pkgs \
+    && apt-get install -y --no-install-recommends ca-certificates libgcc-s1 libstdc++6 \
+    && mkdir -p /home/nonroot && chown 65532:65532 /home/nonroot \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /usr/src/cyclonedds-rust/target/release/cyclonedds-cli /usr/local/bin/cyclonedds-cli
 
-# `nonroot` is uid/gid 65532, provided by the base image.
-USER nonroot
+# Same uid/gid the distroless `nonroot` user had; a numeric USER needs no passwd
+# entry.
+USER 65532:65532
 WORKDIR /home/nonroot
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["cyclonedds-cli", "health", "__healthcheck"]
