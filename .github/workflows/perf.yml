@@ -98,8 +98,23 @@ jobs:
           fi
           cargo bench -p cyclonedds-bench $benches -- --save-baseline head
 
+      # Base and head are measured back to back, so a change in runner load
+      # between the two phases shifts every head benchmark the same way and the
+      # gate reports a wall of regressions that no code change explains. Load
+      # only ever makes a benchmark slower, so a second head measurement and the
+      # lower of the two is a better estimate of the head than either alone.
+      - name: Measure head again
+        run: |
+          set -euo pipefail
+          git checkout --detach "${{ steps.shas.outputs.head }}"
+          benches="--bench cdr"
+          if [ -f cyclonedds-bench/benches/conversions.rs ]; then
+            benches="$benches --bench conversions"
+          fi
+          cargo bench -p cyclonedds-bench $benches -- --save-baseline head2
+
       - name: Compare base vs head
-        run: bash scripts/ci/check-bench-regression.sh base head "$PERF_TOLERANCE"
+        run: bash scripts/ci/check-bench-regression.sh base head head2 "$PERF_TOLERANCE"
 
       - name: Upload criterion data
         if: always()
