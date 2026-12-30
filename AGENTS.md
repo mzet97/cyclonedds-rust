@@ -146,7 +146,7 @@ bindings module in `cyclonedds-rust-sys/src/lib.rs`.
   caused by the bump (e.g. the bindings Clippy lint blocked the `libc`
   and actions-group bumps). Read the failed log before blaming the diff.
 - `deny.toml`: wildcards denied, unknown registries/git denied. The
-  container image is distroless; `.trivyignore` is intentionally empty —
+  container image is `debian:bookworm-slim`, upgraded at build time; `.trivyignore` is intentionally empty —
   remove packages instead of suppressing CVEs.
 
 ## Conventions

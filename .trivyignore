@@ -1,21 +1,25 @@
 # Vulnerabilidades ignoradas no scan Trivy do container de release.
 #
-# VAZIO DE PROPOSITO desde a mudanca para distroless.
+# VAZIO DE PROPOSITO.
 #
 # Historico, porque a lista chegou a ter 7 entradas: v2.0.1 e v2.0.2 tentaram
 # perseguir CVE a CVE nos pacotes Perl, gzip e bsdutils que a imagem
 # debian:bookworm-slim trazia. Em dois dias, quatro CVEs diferentes apareceram
-# e desapareceram nesse mesmo grupo de pacotes. Nenhum deles era alcancavel — o
-# artefato publicado e um binario Rust unico que nunca invoca Perl nem gzip —
+# e desapareceram nesse mesmo grupo de pacotes. Nenhum deles era alcancavel - o
+# artefato publicado e um binario Rust unico que nunca invoca Perl nem gzip -
 # entao a raiz do problema era a imagem base carregar esses pacotes.
 #
-# O estagio final agora e gcr.io/distroless/cc-debian12: glibc, libgcc,
-# libstdc++ e ca-certificates, sem shell, sem gerenciador de pacotes, sem Perl,
-# sem gzip, sem bsdutils. Os sete CVEs ignorados aqui deixaram de existir na
-# imagem junto com os pacotes.
+# O estagio final voltou a ser debian:bookworm-slim, sem Perl, sem gzip e sem
+# bsdutils: os pacotes que geraram os sete CVEs ignorados aqui nao sao
+# instalados. A troca aconteceu porque a base distroless atrasa as atualizacoes
+# de seguranca do Debian: CVE-2026-136270 (libc6) e CVE-2026-84782 (libssl3),
+# ambas com correcao disponivel, ficaram sem patch em
+# gcr.io/distroless/cc-debian12:nonroot por seis releases seguidas e reprovaram
+# o gate em todas elas. Com `apt-get upgrade` no build, a imagem volta a receber
+# as correcoes.
 #
 # Antes de adicionar qualquer entrada nova: uma supressao so se justifica se o
-# pacote nao puder ser removido. Se puder, remova-o — foi essa a licao. O gate
+# pacote nao puder ser removido. Se puder, remova-o - foi essa a licao. O gate
 # tambem usa `ignore-unfixed: true`, entao CVEs sem correcao upstream ja nao
 # reprovam o build; qualquer coisa que chegue aqui tem correcao disponivel e e
 # risco acionavel.
