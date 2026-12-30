@@ -8,7 +8,15 @@ fn cross_process_pub_sub_reliable() {
     let topic_name = format!("interop_test_{}", std::process::id());
     let count = 5;
 
-    // Build examples first
+    // Build examples first.
+    //
+    // `interop-static` links the children against libddsc statically. This
+    // nested build does not inherit the feature set of the outer run, and the
+    // outer `cargo test` only puts its own native search paths on the library
+    // path of the children: a child linked against the shared libddsc starts
+    // only because the outer run happens to be shared as well. Static children
+    // carry their own library, so the test behaves the same whatever features
+    // the outer run uses.
     let build_status = Command::new("cargo")
         .args([
             "build",
@@ -16,6 +24,8 @@ fn cross_process_pub_sub_reliable() {
             "interop_pub",
             "--example",
             "interop_sub",
+            "--features",
+            "interop-static",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .status()
@@ -49,11 +59,13 @@ fn cross_process_pub_sub_reliable() {
         ("DDS_PUB_COUNT", count.to_string()),
     ];
 
-    // Start subscriber first
+    // Start subscriber first. The output of the children is inherited rather
+    // than piped and dropped: when one of them exits with an error, its own
+    // stdout and stderr are the only thing that says why.
     let mut sub = Command::new(&sub_bin)
         .envs(env_vars.iter().map(|(k, v)| (*k, v.as_str())))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
         .spawn()
         .expect("failed to start subscriber");
 
@@ -63,8 +75,8 @@ fn cross_process_pub_sub_reliable() {
     // Start publisher
     let mut pub_ = Command::new(&pub_bin)
         .envs(env_vars.iter().map(|(k, v)| (*k, v.as_str())))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
         .spawn()
         .expect("failed to start publisher");
 
