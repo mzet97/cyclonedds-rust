@@ -211,11 +211,13 @@ fn openssl_libraries(cyclonedds_build: &Path) -> Vec<PathBuf> {
 }
 
 /// How CycloneDDS is linked: shared by default, static on Windows (it avoids
-/// MSVC's symbol-export issues) and wherever `CYCLONEDDS_STATIC` asks for it
-/// (the versioned `.so` symlinks need a file system that has symlinks, CIFS
-/// and SMB among those that do not).
+/// MSVC's symbol-export issues), when the `static` Cargo feature is enabled,
+/// or wherever `CYCLONEDDS_STATIC` asks for it (the versioned `.so` symlinks
+/// need a file system that has symlinks, CIFS and SMB among those that do not).
 fn build_shared() -> bool {
-    !(cfg!(target_os = "windows") || env::var_os("CYCLONEDDS_STATIC").is_some())
+    !(cfg!(target_os = "windows")
+        || env::var_os("CYCLONEDDS_STATIC").is_some()
+        || env::var_os("CARGO_FEATURE_STATIC").is_some())
 }
 
 const SECURITY_PLUGINS: [&str; 3] = [
