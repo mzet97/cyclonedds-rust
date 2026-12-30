@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-30
+
+### Fixed
+
+- **Container image base.** The runtime stage moved from `gcr.io/distroless/cc-debian12:nonroot`
+  to `debian:bookworm-slim`, upgraded at build time with `apt-get upgrade`. The distroless
+  base lagged Debian's security updates and carried CVE-2026-136270 (`libc6`) and
+  CVE-2026-84782 (`libssl3`), both HIGH with a fix available, which failed the Trivy gate in
+  every release since v3.1.0 (PR #119). Perl, gzip and bsdutils are still not installed, the
+  container still runs as uid/gid 65532, and `.trivyignore` is still empty of CVEs. No crate
+  changed: the published crates stay at `3.3.0`.
+
 ## [3.3.0] - 2026-12-30
 
 ### Added
