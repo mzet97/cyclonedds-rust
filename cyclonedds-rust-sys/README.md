@@ -26,6 +26,7 @@ cyclonedds-rust-sys = "1.1"
 
 ## Features
 
+- `static` — build and link CycloneDDS statically (`-DBUILD_SHARED_LIBS=OFF`), equivalent to setting `CYCLONEDDS_STATIC` so downstream crates can opt in via `Cargo.toml` without needing `.cargo/config.toml`.
 - `security` — forwarded to the CMake build as `-DENABLE_SECURITY=ON -DENABLE_SSL=ON` (requires OpenSSL).
 - `internal-ops` — reserved for workspace-internal use.
 

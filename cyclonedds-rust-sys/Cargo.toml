@@ -30,6 +30,7 @@ cyclonedds-src = { workspace = true }
 default = []
 internal-ops = []
 security = []
+static = []
 
 [lib]
 name = "cyclonedds_rust_sys"
