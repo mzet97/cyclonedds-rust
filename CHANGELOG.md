@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-30
+
+### Added
+
+- **`static` Cargo feature in `cyclonedds-rust-sys`** (thanks @redraiment, PR #116):
+  builds and links CycloneDDS statically (`-DBUILD_SHARED_LIBS=OFF`), equivalent to
+  setting `CYCLONEDDS_STATIC`, so a downstream crate can opt in through its own
+  `Cargo.toml` instead of duplicating the environment variable in every
+  `.cargo/config.toml`. The environment variable keeps working.
+- **`static` feature forwarded by `cyclonedds`**
+  (`static = ["cyclonedds-rust-sys/static", "native"]`), so users of the safe API
+  can opt in without depending on `cyclonedds-rust-sys` directly.
+- **`interop-static` feature in `cyclonedds-test-suite`**: the cross-process interop
+  test builds its example binaries with it, so the children carry their own
+  `libddsc` instead of depending on the link mode of the outer run.
+
+### Changed
+
+- **Workspace version `3.3.0`.** `cyclonedds`, `cyclonedds-derive`, `cyclonedds-build`,
+  `cyclonedds-idlc`, `cyclonedds-cli`, and `cargo-cyclonedds` bumped to `3.3.0`;
+  `cyclonedds-rust-sys` bumped to `1.3.0` (`cyclonedds-src` remains `1.0.3`).
+- **`--all-features` now implies static linking.** `cargo test --workspace
+  --all-features`, and docs.rs (which builds with `all-features`), link `libddsc`
+  statically; `cyclonedds-test-suite/tests/interop.rs` was fixed to match (PR #117).
+- **`cyclonedds-test-suite/tests/interop.rs`** inherits the stdout and stderr of the
+  spawned example binaries instead of piping and dropping them, so a failure says why.
+
 ## [3.2.2] - 2026-12-28
 
 ### Added
