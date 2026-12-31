@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-30
+
+### Changed
+
+- **Dependency bumps in `Cargo.lock`.** `tokio` 1.54.2 -> 1.55.1, `libc` 0.2.191 -> 0.2.192
+  and `thiserror` 2.0.21 -> 2.0.24 (PRs #110, #111, #112). No crate source changed.
+- **GitHub Actions bumps.** `taiki-e/install-action` 2.91.5 -> 2.91.8 and
+  `lukka/get-cmake` 4.5.1 -> 4.5.2 (PRs #113, #114).
+- **Workspace version `3.3.2`.** `cyclonedds`, `cyclonedds-derive`, `cyclonedds-build`,
+  `cyclonedds-idlc`, `cyclonedds-cli` and `cargo-cyclonedds` bumped to `3.3.2`
+  (`cyclonedds-src` remains `1.0.3`, `cyclonedds-rust-sys` remains `1.3.0`).
+
 ### Fixed
 
 - **Performance gate false positives.** `scripts/ci/bench_regression.py` compares
@@ -15,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimates against the base. Base and head are measured back to back, so a load
   spike during the head phase shifted every head benchmark the same way: a push to
   `main` on 2026-12-30 was flagged with four simultaneous regressions of 23%-46%
-  in CDR serialisation that no merged change could explain.
+  in CDR serialisation that no merged change could explain (PR #121).
 
 ## [3.3.1] - 2026-12-30
 
