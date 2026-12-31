@@ -231,10 +231,14 @@ profile.
   on hardware or load, which makes this the most stable gate.
 - `.github/workflows/perf.yml` runs `bench-gate`: it measures base and head on
   the same runner (`cdr` + `conversions`) and compares them with
-  `scripts/ci/check-bench-regression.sh`. A versioned absolute baseline is
+  `scripts/ci/check-bench-regression.sh`, comparing criterion's median estimate
+  (the mean is the fallback). A versioned absolute baseline is
   deliberately not used: GitHub runners change hardware, so an absolute
   comparison would measure the machine rather than the code. Network benches run
-  weekly and are informational only.
+  weekly and are informational only. Base and head are measured back to back, so
+  a change in runner load between the two phases shifts every head benchmark the
+  same way; the job therefore measures the head twice and compares the lower of
+  the two estimates.
 
 ### `conversions` bench
 

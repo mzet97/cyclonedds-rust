@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Performance gate false positives.** `scripts/ci/bench_regression.py` compares
+  criterion's median estimate instead of the mean (the mean stays as a fallback),
+  and the gate now measures the head twice and compares the lower of the two
+  estimates against the base. Base and head are measured back to back, so a load
+  spike during the head phase shifted every head benchmark the same way: a push to
+  `main` on 2026-12-30 was flagged with four simultaneous regressions of 23%-46%
+  in CDR serialisation that no merged change could explain.
+
 ## [3.3.1] - 2026-12-30
 
 ### Fixed
